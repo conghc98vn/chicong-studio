@@ -1,15 +1,15 @@
 # Handbook ChiCong Studio
 
-**Phiên bản 2.1 · 30/10/2026 · giờ Việt Nam (UTC+7).** Tài liệu chính cho kiến trúc, vận hành kỹ thuật và QA. Các bản cập nhật nối tiếp trước đây đã chuyển thành snapshot lịch sử; trang này là đầu mối trạng thái hiện hành.
+**Phiên bản 2.1 · cập nhật 19/11/2026 · giờ Việt Nam (UTC+7).** Tài liệu chính cho kiến trúc, vận hành kỹ thuật và QA. Các bản cập nhật nối tiếp trước đây đã chuyển thành snapshot lịch sử; trang này là đầu mối trạng thái hiện hành.
 
 ## 1. Luồng đọc chuẩn
 
-Đọc theo thứ tự này khi cần nắm toàn bộ dự án: **trang này → biên bản production 30/10 → kiến trúc → vận hành/khôi phục → QA**. Các runbook chuyên đề chỉ đọc sau khi đã hiểu phần vận hành và giới hạn của môi trường thật.
+Đọc theo thứ tự này khi cần nắm toàn bộ dự án: **trang này → biên bản production 30/10 và 09/12 → kiến trúc → vận hành/khôi phục → QA**. Các runbook chuyên đề chỉ đọc sau khi đã hiểu phần vận hành và giới hạn của môi trường thật.
 
 | Bước / công việc | Hướng dẫn chính |
 |---|---|
 | 0. Trạng thái, phạm vi và nguồn bằng chứng | Trang handbook này |
-| 1. Release đang chạy và LIVE smoke | [10 — Cleanup production 30/10](10-production-cleanup-2026-10-30.md) |
+| 1. Release đang chạy và LIVE smoke | [10 — Cleanup production 30/10](10-production-cleanup-2026-10-30.md) (server) và [11 — Thanh gallery 09/12](11-gallery-toolbar-2026-12-09.md) (giao diện gallery) |
 | 2. Hiểu công nghệ, dữ liệu và đường đi request | [01 — Kiến trúc](01-kien-truc-va-cong-nghe.md) |
 | 3. Kiểm kê key, backup, phục hồi và xử lý sự cố | [02 — Vận hành và khôi phục](02-van-hanh-bi-mat-va-khoi-phuc.md) |
 | 4. Chạy test, thiết kế case và thực hành QA | [03 — Phòng lab QA](03-phong-lab-qa.md) |
@@ -23,7 +23,7 @@
 
 **CODE** là hành vi đọc từ source; **CONFIG** là cấu hình tham chiếu; **TEST** là kết quả thực chạy trong fixture cách ly; **REPORT** là kết quả từ biên bản có ngày; **LIVE** chỉ dùng cho thao tác trực tiếp trên hệ thống thật trong chính lượt đó. Không lấy một loại thay cho loại khác.
 
-Release `ae74fd2` đã được đưa lên production và kiểm trực tiếp ngày 30/10: health, public media, freelancer host, admin session, feedback guard, PM2 và worker đều đạt smoke; mapping media khớp baseline. Đây là cleanup khai báo không dùng, không đổi schema hoặc contract tính năng. Snapshot local trước release được giữ ở [07](../archive/handbook/07-cap-nhat-du-an-2026-10-28.md); revision, baseline và giới hạn nghiệm thu nằm ở [biên bản production 30/10](10-production-cleanup-2026-10-30.md).
+Release `ae74fd2` đã được đưa lên production và kiểm trực tiếp ngày 30/10: health, public media, freelancer host, admin session, feedback guard, PM2 và worker đều đạt smoke; mapping media khớp baseline. Đây là cleanup khai báo không dùng, không đổi schema hoặc contract tính năng. Ngày 09/12 giao diện gallery được cập nhật từ source `bc15069` bằng cách thay hai file tĩnh, không restart và không đổi server/schema: thanh lựa chọn một hàng, bỏ nút **Gửi lựa chọn** ([biên bản 11](11-gallery-toolbar-2026-12-09.md)). Snapshot local trước release được giữ ở [07](../archive/handbook/07-cap-nhat-du-an-2026-10-28.md); revision, baseline và giới hạn nghiệm thu nằm ở [biên bản production 30/10](10-production-cleanup-2026-10-30.md).
 
 ## 3. Trạng thái production theo report gần nhất
 
@@ -54,13 +54,15 @@ Nguồn: [nghiệm thu Drive 20/10](../archive/google-drive-sync-production-rele
 
 ## 5. Kiểm thử và việc còn mở
 
-Kết quả audit và giới hạn lịch sử nằm ở [review 23/10](../review-2026-10-23.md). Checkout hiện tại đạt `npm test` Node 24 với **481 pass + 52 skip, 0 fail**. [CI đúng source `ae74fd2`](https://github.com/conghc98vn/chicong-studio/actions/runs/40995712831) đã đạt cả job `test` và `browser-smoke`; browser chạy trên CI, không phải local. LIVE smoke và baseline verify theo [biên bản production 30/10](10-production-cleanup-2026-10-30.md) đạt các route/runtime đã nêu. Các cổng chưa đóng gồm email recipient thật, full Supabase/PITR restore, reboot/kill worker giữa import và benchmark 500/5.000 JPEG.
+Kiểm lại ngày **19/11/2026** trên source `c865df9`: Node 24.22.3 đạt **481 pass + 52 skip PostgreSQL, 0 fail**; browser local đạt **21/21 suite** với dữ liệu tổng hợp. Syntax và dependency audit đạt; không chạy axe hoặc PostgreSQL trong lượt này. Health, trang chủ và freelancer production trả 200; admin chưa đăng nhập bị chặn đúng. Phạm vi, giới hạn và thứ tự công việc nằm ở [mốc tiếp tục 19/11](../resume-2026-11-19.md).
 
-Ưu tiên vận hành tiếp theo: kiểm email recipient bằng hồ sơ thử được phép; chốt lịch/retention/cảnh báo backup và thử full cloud restore; kiểm reboot/kill worker trên môi trường thử; đo JPEG thật theo capacity; xử lý 284 ảnh legacy thiếu JPEG nếu số này còn đúng sau kiểm kê. Báo giá/đặt cọc và nhắc follow-up vẫn là backlog nghiệp vụ.
+Kết quả audit toàn diện và giới hạn lịch sử nằm ở [review 23/10](../review-2026-10-23.md). [CI đúng source `ae74fd2`](https://github.com/conghc98vn/chicong-studio/actions/runs/40995712831) đã đạt cả job `test` và `browser-smoke`; đây là CI lịch sử của release 30/10. LIVE smoke sâu và baseline verify theo [biên bản production 30/10](10-production-cleanup-2026-10-30.md) không được chạy lại đầy đủ ngày 19/11.
+
+Ưu tiên tiếp theo: hoàn thiện lịch/retention/cảnh báo backup và thử khôi phục trên đích riêng; kiểm email recipient bằng hồ sơ thử được phép; kiểm Drive/R2, reboot/kill worker trên môi trường thử và đo JPEG thật theo capacity. Kiểm kê lại trước khi xử lý 284 ảnh legacy thiếu JPEG theo số liệu cũ. Nhắc follow-up và báo giá/đặt cọc vẫn là backlog nghiệp vụ, chưa triển khai. Các cổng email inbox thật, full Supabase/PITR restore, worker restart giữa import và benchmark 500/5.000 JPEG vẫn mở.
 
 ## 6. Lưu trữ và duy trì
 
-Tài liệu hiện hành gồm trang này, [01](01-kien-truc-va-cong-nghe.md), [02](02-van-hanh-bi-mat-va-khoi-phuc.md), [03](03-phong-lab-qa.md) và [release 10](10-production-cleanup-2026-10-30.md). [07](../archive/handbook/07-cap-nhat-du-an-2026-10-28.md), [08](../archive/handbook/08-production-release-2026-10-28.md) và [09](09-production-release-2026-10-29.md) là snapshot/biên bản trước đó, giữ nguyên để truy vết. Mã release hiện hành chỉ duy trì ở trang này và biên bản tương ứng; các runbook dẫn về handbook để tránh trạng thái trùng và lệch nhau.
+Tài liệu hiện hành gồm trang này, [01](01-kien-truc-va-cong-nghe.md), [02](02-van-hanh-bi-mat-va-khoi-phuc.md), [03](03-phong-lab-qa.md) [release 10](10-production-cleanup-2026-10-30.md) và [cập nhật gallery 11](11-gallery-toolbar-2026-12-09.md). [07](../archive/handbook/07-cap-nhat-du-an-2026-10-28.md), [08](../archive/handbook/08-production-release-2026-10-28.md) và [09](09-production-release-2026-10-29.md) là snapshot/biên bản trước đó, giữ nguyên để truy vết. Mã release hiện hành chỉ duy trì ở trang này và biên bản tương ứng; các runbook dẫn về handbook để tránh trạng thái trùng và lệch nhau.
 
 Các JSON lịch sử đã gom vào [thư mục evidence](evidence/README.md): [evidence nền](evidence/evidence.json), [17/10](evidence/evidence-2026-10-17.json), [20/10](evidence/evidence-2026-10-20.json) và [21/10](evidence/evidence-2026-10-21.json). Hash cũ không đại diện working tree sau audit.
 

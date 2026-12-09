@@ -24,9 +24,9 @@ Album lớn phân trang ở giao diện: admin 120 ảnh/trang khi hơn 240 ản
 
 Tạo bộ ảnh **Riêng tư**, chọn có hoặc không có mật khẩu. Có mật khẩu cần ít nhất 8 ký tự và nên gửi riêng với link. **Riêng tư không mật khẩu cho phép bất kỳ ai có link xem/chọn/tải ảnh.** Kiểm bằng cửa sổ chưa đăng nhập trước khi giao khách.
 
-Khách lưu/bỏ lưu ảnh trong lưới hoặc lightbox; lựa chọn tự lưu và đồng bộ giữa các tab. **Gửi lựa chọn** xác nhận một phiên bản catalog/lựa chọn cụ thể. Nếu ảnh đổi trong lúc xem, khách cần cập nhật và xem lại; không bỏ qua thông báo xung đột.
+Khách lưu/bỏ lưu ảnh trong lưới hoặc lightbox; lựa chọn tự lưu và đồng bộ giữa các tab. Từ 09/12/2026 gallery không còn nút **Gửi lựa chọn**; thanh dưới chỉ gồm số ảnh đã lưu, lọc ảnh đã lưu và tải ảnh.
 
-Studio xem số ảnh đã lưu ở Tổng quan/bộ ảnh, lọc **Khách chọn**, xuất CSV tên file theo thứ tự phần. Lượt đã gửi được giữ thành lịch sử; thay ảnh làm lượt cũ được đánh dấu cần xem lại. Sau khi khách gửi, thay đổi từ Drive cần studio duyệt.
+Studio xem số ảnh đã lưu ở Tổng quan/bộ ảnh, lọc **Khách chọn**, xuất CSV tên file theo thứ tự phần. Lượt gửi cũ (trước 09/12) được giữ thành lịch sử và gallery đó vẫn cần studio duyệt thay đổi từ Drive; gallery mới không tạo lượt gửi nên không bật khóa duyệt này.
 
 Khách tải từng ảnh hoặc tải ảnh đã chọn: mỗi phần tối đa 50 ảnh/100 MiB; nhiều phần được xử lý lần lượt. Máy chủ giới hạn hai lượt chuẩn bị download đồng thời, một lượt/album/process. Ảnh cũ thiếu JPEG sẽ chuyển từ WebP khi tải, có thể chậm hơn.
 

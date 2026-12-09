@@ -1,6 +1,6 @@
 # Mục lục tài liệu
 
-Cập nhật 30/10/2026. Mỗi chủ đề có một hướng dẫn chính; biên bản cũ được giữ trong `archive/` hoặc file có ngày, không dùng như hướng dẫn cấu hình hiện hành.
+Cập nhật 19/11/2026. Mỗi chủ đề có một hướng dẫn chính; biên bản cũ được giữ trong `archive/` hoặc file có ngày, không dùng như hướng dẫn cấu hình hiện hành.
 
 | Cần làm gì? | Đọc ở đâu? |
 |---|---|
@@ -16,7 +16,8 @@ Cập nhật 30/10/2026. Mỗi chủ đề có một hướng dẫn chính; biê
 | Drive import, preview, duyệt và recovery | [Runbook Drive](google-drive-sync-operations.md) |
 | Chuẩn bị ảnh `.ccphoto` | [Chuẩn bị ảnh local](local-photo-preparation.md) |
 | Nối lịch Google | [Google Calendar](google-calendar.md) |
-| Kết quả audit mới | [Review 23/10](review-2026-10-23.md) |
+| Tiếp tục phát triển: kiểm chứng mới và việc cần làm | [Mốc tiếp tục 19/11](resume-2026-11-19.md) |
+| Kết quả audit toàn diện gần nhất | [Review 23/10](review-2026-10-23.md) |
 | Bằng chứng code/performance ngày 21/10 | [Review 21/10](review-2026-10-21.md) |
 | Prompt audit áp dụng riêng cho project | [Prompt ChiCong Studio](project-audit-prompt.md) |
 | Feedback: yêu cầu, cách dùng, cấu hình và trạng thái production | [Đặc tả feedback](customer-feedback-spec.md) |

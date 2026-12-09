@@ -54,7 +54,7 @@ Trên cloud, dùng PostgreSQL riêng cho staging và provider/credential storage
 4. Tích xác nhận rồi **Duyệt và đồng bộ**. Approval gắn với đúng preview, revision và generation; nếu dữ liệu đã đổi, tạo preview mới.
 5. Theo dõi job đến trạng thái kết thúc; dùng **Cập nhật bộ ảnh trên web** để nạp ảnh vừa nhập. `completed_with_errors` cần xử lý các file lỗi, không phải thành công toàn bộ.
 
-Sau baseline đã duyệt, **Đồng bộ ngay** có thể áp dụng thay đổi nếu gallery chưa có submission. Sau khi khách bấm **Gửi lựa chọn**, mọi lần thêm ảnh, thay nội dung hoặc đổi tên đều chờ studio duyệt. Khách đổi lựa chọn về draft không gỡ khóa duyệt này. Gửi lựa chọn kiểm tra cả revision ảnh và lựa chọn; khi nhận 409, giao diện tải lại và yêu cầu khách xem rồi bấm gửi lại.
+Sau baseline đã duyệt, **Đồng bộ ngay** có thể áp dụng thay đổi nếu gallery chưa có submission. Từ 09/12/2026 giao diện khách không còn nút **Gửi lựa chọn** ([biên bản](handbook/11-gallery-toolbar-2026-12-09.md)), nên submission mới chỉ phát sinh khi gọi API trực tiếp; mô tả dưới đây áp dụng cho gallery đã có submission. Sau khi khách bấm **Gửi lựa chọn**, mọi lần thêm ảnh, thay nội dung hoặc đổi tên đều chờ studio duyệt. Khách đổi lựa chọn về draft không gỡ khóa duyệt này. Gửi lựa chọn kiểm tra cả revision ảnh và lựa chọn; khi nhận 409, giao diện tải lại và yêu cầu khách xem rồi bấm gửi lại.
 
 Ảnh mới dùng WebP cạnh dài tối đa 2400px, thumbnail 900px và JPG tải xuống 2400px. JPEG gốc chỉ được đọc vào file tạm để xử lý; không lưu vào kho website hoặc backup.
 
