@@ -140,8 +140,15 @@ try {
   await gallery.locator('[data-action=gallery-page][data-page="1"]').click();
   assert.equal(await gallery.locator('.photo-item').count(), 90);
   assert.equal(await gallery.locator('.photo-open').first().getAttribute('data-photo'), photoId(91));
+  // The gallery UI no longer exposes a submit button; exercise the submit API with
+  // the revisions a client would have seen, so stale catalogs still conflict.
+  const revisions = () => fixture.db.get('SELECT catalog_revision,selection_revision FROM albums WHERE id=?', [album]);
+  const submit = rev => gallery.evaluate(async ({album, rev}) => (await fetch('/api/gallery/' + album + '/submit', {
+    method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({catalog_revision: Number(rev.catalog_revision), selection_revision: Number(rev.selection_revision), request_key: crypto.randomUUID()})
+  })).status, {album, rev});
+  const shown = await revisions();
   // Preserve photo ID while changing image contents immediately before selection PUT.
-  // The PUT response must not acknowledge this unseen catalog for submission.
   const updatedObject = 'e'.repeat(32);
   const updatedWebp = await sharp(newJpeg).webp().toBuffer();
   await fixture.storage.put(updatedObject + '.webp', updatedWebp);
@@ -152,11 +159,10 @@ try {
   });
   await gallery.locator('.pick').first().click();
   await gallery.locator('.client-toolbar strong').filter({hasText: '1 ảnh đã lưu'}).waitFor();
-  await gallery.locator('[data-action=submit-selection]').click();
-  await gallery.locator('#toast').filter({hasText: 'Hãy xem lại'}).waitFor();
+  assert.equal(await submit({...await revisions(), catalog_revision: shown.catalog_revision}), 409);
   assert.equal(Number((await fixture.db.get('SELECT COUNT(*) AS count FROM gallery_submissions')).count), 0);
   await gallery.unroute('**/api/gallery/' + album + '/selection/' + photoId(91));
-  console.log('PASS: Selection PUT cannot acknowledge unseen replacement; first submit conflicts and refreshes catalog');
+  console.log('PASS: Selection PUT cannot acknowledge unseen replacement; submit with the shown catalog conflicts');
   // Change catalog only after the displayed snapshot is submitted.
   let intercept = true;
   await gallery.route('**/api/gallery/' + album + '/submit', async route => {
@@ -166,11 +172,11 @@ try {
     }
     await route.continue();
   });
-  await gallery.locator('[data-action=submit-selection]').click();
-  await gallery.locator('#toast').filter({hasText: 'Hãy xem lại'}).waitFor();
+  assert.equal(await submit(await revisions()), 409);
   assert.equal(Number((await fixture.db.get('SELECT COUNT(*) AS count FROM gallery_submissions')).count), 0);
-  await gallery.locator('[data-action=submit-selection]').click();
-  await gallery.locator('[data-submission-status]').filter({hasText: 'Studio đã nhận'}).waitFor();
+  assert.equal(await submit(await revisions()), 200);
+  await gallery.reload();
+  await gallery.locator('.client-toolbar strong').filter({hasText: '1 ảnh đã lưu'}).waitFor();
   assert.equal((await fixture.db.get('SELECT drive_review_required FROM albums WHERE id=?', [album])).drive_review_required, 1);
   assert.equal(Number((await fixture.db.get('SELECT COUNT(*) AS count FROM gallery_submissions')).count), 1);
   await gallery.locator('[data-action=selected-only]').click();

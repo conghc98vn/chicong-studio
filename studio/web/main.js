@@ -48,46 +48,11 @@ const send=(url,data,method='POST')=>api(url,{method,body:JSON.stringify(data)})
 let clientGallery=false,pickBusy=false,activeUploadQueue=null;
 let selectionUncertain=false,selectionEpoch=0,selectionRefreshing=false;
 let selectionRefreshQueued=false,selectionRefreshQueuedFull=false;
-let submissionBusy=false;
-const submissionRequests=new Map();
 function copySelectionRevisions(state){
  // A selection response does not contain the displayed image contents.
  // Only a full catalog response may advance the revision used for submission.
  for(const key of ['selection_revision','submission_generation','submission_stale']){
   if(state[key]!==undefined)album[key]=state[key];
- }
-}
-function updateSubmissionUI(){
- const button=$('[data-action=submit-selection]');
- const status=$('[data-submission-status]');
- if(!button||!status)return;
- const submitted=album.selection_status==='submitted'&&!album.submission_stale;
- button.disabled=submissionBusy||pickBusy||selectionUncertain||!album.photos.some(photo=>photo.selected)||submitted;
- button.textContent=submissionBusy?'Đang gửi…':submitted?'Đã gửi lựa chọn':'Gửi lựa chọn';
- status.textContent=album.submission_stale?'Bộ ảnh đã thay đổi sau lần gửi trước. Hãy xem lại rồi gửi lựa chọn mới.':submitted?'Studio đã nhận danh sách ảnh của bạn.':'';
-}
-async function submitSelection(){
- if(submissionBusy||pickBusy||selectionUncertain)return;
- const current=album;
- const revisions={catalog_revision:current.catalog_revision,selection_revision:current.selection_revision};
- const key=JSON.stringify([current.id,revisions]);
- if(!submissionRequests.has(key))submissionRequests.set(key,crypto.randomUUID());
- submissionBusy=true;
- updateSubmissionUI();
- try{
-  const result=await send('/api/gallery/'+current.id+'/submit',{
-   ...revisions,
-   request_key:submissionRequests.get(key)
-  });
-  if(album===current){applySharedSelection(result);toast('Studio đã nhận lựa chọn của bạn.');}
- }catch(error){
-  if(error.status===409&&album===current){
-   await refreshSharedSelection(true);
-   toast('Bộ ảnh hoặc lựa chọn đã thay đổi. Hãy xem lại và bấm gửi lần nữa.');
-  }else throw error;
- }finally{
-  submissionBusy=false;
-  if(clientGallery)updateSubmissionUI();
  }
 }
 const galleryBatchSize=90;
@@ -195,7 +160,6 @@ function updateClientSelection(){
  $('.client-toolbar').classList.toggle('has-sync-error',selectionUncertain);
  if($('#lightbox').open)updateLightSelection();
  syncDownloadButton();
- updateSubmissionUI();
 }
 function updateLightSelection(){
  if(adminLight){const p=lightPhotos()[lightIndex];$('#lightbox-selection').textContent=album.status==='private'?(p?.selected?'♥ Khách đã chọn':'Khách chưa chọn'):'';return;}
@@ -214,7 +178,7 @@ function applySharedSelection(state){
  const previousStatus=album.selection_status;
  const currentPhoto=lightPhotos()[lightIndex]?.id;
  for(const p of album.photos){if(p.selected&&!selected.has(p.id))removed.push(p.id);if(!p.selected&&selected.has(p.id))added.push(p.id);p.selected=selected.has(p.id);}
- if(!removed.length&&!added.length&&previousStatus===state.selection_status&&!selectionUncertain){updateSubmissionUI();return;}
+ if(!removed.length&&!added.length&&previousStatus===state.selection_status&&!selectionUncertain)return;
  album.selection_status=state.selection_status;selectionUncertain=false;
  if(selectedOnly&&added.length){const top=scrollY;albumPage(true);scrollTo({top,behavior:'instant'});}
  else if(selectedOnly)for(const id of removed)removeSelectedCard(id);
@@ -256,7 +220,7 @@ async function expireGallery(){
  await route();toast('Phiên xem bộ ảnh đã hết hạn. Vui lòng nhập lại mật khẩu.');
 }
 async function backgroundSelectionRefresh(full=false){
- if(!clientGallery||document.hidden||pickBusy||submissionBusy||$('#editor').open)return;
+ if(!clientGallery||document.hidden||pickBusy||$('#editor').open)return;
  if(selectionRefreshing){selectionRefreshQueued=true;selectionRefreshQueuedFull||=full;return;}
  selectionRefreshing=true;
  try{await refreshSharedSelection(full);}catch(error){if(error.status===401){try{await expireGallery();}catch(error){toast(error.message);}}else{selectionUncertain=true;if(clientGallery)updateClientSelection();}}
@@ -336,10 +300,10 @@ function albumPage(client=false){
  ${client?`<div class="client-intro"><p>${icon('bookmark')} Chạm biểu tượng lưu ở mỗi ảnh bạn muốn giữ lại.</p></div>`:''}
  ${sectionTabs(album,sectionFilter,false,selectedOnly,client)}<p class="sr-only" data-gallery-status role="status">${visible.length} ảnh trong bộ ảnh. ${Math.min(galleryBatchSize,visible.length)} ảnh đang hiển thị.</p>
  ${visible.length?photosMarkup(visible,client):`<div class="empty-state">${selectedOnly?'Chưa có ảnh được chọn trong mục này.':sectionFilter!=='all'?'Phần này chưa có ảnh.':'Bộ ảnh đang được chuẩn bị.'}</div>`}
- ${client?`<div class="client-toolbar" role="region" aria-label="Thao tác với ảnh đã lưu"><div class="client-toolbar-main">${icon('bookmark')}<strong role="status" aria-live="polite">${count} ảnh đã lưu</strong><button class="link-btn" data-action="retry-selection" hidden>Đồng bộ lại</button><span class="client-save-status" role="status" hidden></span><span data-submission-status role="status"></span></div><div class="client-toolbar-actions"><button class="small-btn" data-action="submit-selection">Gửi lựa chọn</button><button class="toolbar-icon" data-action="selected-only" aria-label="${selectedOnly?'Xem tất cả ảnh':'Chỉ xem ảnh đã lưu'}" aria-pressed="${selectedOnly}">${icon('bookmark')}</button><button class="toolbar-icon" data-action="download-selected" aria-label="Tải ảnh đã lưu" ${!count||pickBusy?'disabled':''}>${icon('download')}</button></div></div>`:''}
+ ${client?`<div class="client-toolbar" role="region" aria-label="Thao tác với ảnh đã lưu"><div class="client-toolbar-main">${icon('bookmark')}<strong role="status" aria-live="polite">${count} ảnh đã lưu</strong><button class="link-btn" data-action="retry-selection" hidden>Đồng bộ lại</button><span class="client-save-status" role="status" hidden></span></div><div class="client-toolbar-actions"><button class="toolbar-icon" data-action="selected-only" aria-label="${selectedOnly?'Xem tất cả ảnh':'Chỉ xem ảnh đã lưu'}" aria-pressed="${selectedOnly}">${icon('bookmark')}</button><button class="toolbar-icon" data-action="download-selected" aria-label="Tải ảnh đã lưu" ${!count||pickBusy?'disabled':''}>${icon('download')}</button></div></div>`:''}
  ${copy?.credit?`<p class="album-credit">${esc(copy.credit)}</p>`:''}</section>${client?'':relatedStories()}`);
  alignSectionTabs();
- if(client){setupGalleryLoader();updateSubmissionUI();}
+ if(client){setupGalleryLoader();}
 }
 function lockedGallery(){clientGallery=false;selectionUncertain=false;$('#editor').close();$('#lightbox').close();publicPage(`<section class="gallery-lock page-width">${label('DÀNH RIÊNG CHO BẠN')}<div class="lock-icon">${icon('lock')}</div><h1>Bộ ảnh của bạn.</h1><p>Nhập mật khẩu studio đã gửi để xem và chọn ảnh.</p><form data-form="unlock"><label>Mật khẩu bộ ảnh<input name="password" type="password" autocomplete="current-password" required autofocus></label><p class="form-error" role="alert"></p><button class="btn">Mở bộ ảnh</button></form></section>`);}
 function about(){
@@ -1186,10 +1150,9 @@ document.addEventListener('click',async e=>{const el=e.target.closest('[data-act
  }
  if(action==='close-lightbox')$('#lightbox').close();if(action==='prev-photo')showLight(lightIndex-1);if(action==='next-photo')showLight(lightIndex+1);
  if(action==='zoom-photo'&&hasGalleryMediaControls())toggleLightZoom();
- if(action==='submit-selection'){await submitSelection();return;}
  if(action==='retry-selection'){await refreshSharedSelection(true);toast('Đã đồng bộ danh sách ảnh.');}
  if(action==='pick'){
-  if(pickBusy||submissionBusy)return;
+  if(pickBusy)return;
   if(selectionUncertain&&!await refreshSharedSelection(true))return;
   const p=album.photos.find(p=>p.id===el.dataset.photo);if(!p)return;
   pickBusy=true;++selectionEpoch;syncDownloadButton();el.disabled=true;

@@ -31,10 +31,8 @@ try {
   await page.locator('.client-toolbar').waitFor();
   assert.equal(await page.locator('.photo-pagination').evaluate(el => getComputedStyle(el).display), 'flex', 'public pagination must be styled without loading the admin Drive stylesheet');
   await page.locator('.pick').first().click();
-  const submit = page.locator('[data-action=submit-selection]');
-  await page.waitForFunction(() => !document.querySelector('[data-action=submit-selection]').disabled);
-  await submit.click();
-  await page.locator('[data-submission-status]').filter({hasText: 'Studio đã nhận'}).waitFor();
+  await page.locator('.client-toolbar strong').filter({hasText: '1 ảnh đã lưu'}).waitFor();
+  assert.equal(await page.locator('[data-action=submit-selection]').count(), 0, 'gallery toolbar has no submit button');
   const accessibility = [];
   for (const width of [320,390,1280]) {
     await page.setViewportSize({width, height: 844});
@@ -67,7 +65,7 @@ try {
   assert.match(await page.locator('.photo-pagination [role=status]').textContent(), /Trang 2\/5/);
   assert.deepEqual(driveRequests, [], 'public styling must remain independent of admin Drive code');
   assert.deepEqual(errors, []);
-  console.log('PASS: public gallery pagination and submitted-selection actions on 320/390/1280px, keyboard navigation, no Drive resources or browser errors');
+  console.log('PASS: public gallery pagination and compact selection toolbar on 320/390/1280px, keyboard navigation, no Drive resources or browser errors');
 } finally {
   await browser?.close();
   server.closeAllConnections();
