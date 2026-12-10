@@ -1,7 +1,10 @@
 name: Website media backup
-# Add the agreed daily schedule only after staging restore, quota and alert review.
-# Manual dispatch also provides catch-up after a missed scheduled run.
+# Daily DB + referenced-media snapshot to the backup Drive at 04:00 Vietnam time
+# (21:00 UTC), after the 03:00 VPS SQL dump. Manual dispatch is the catch-up path
+# after a missed or failed run. Retention keeps 30 days (retentionPlan).
 on:
+  schedule:
+    - cron: '0 21 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -35,6 +38,7 @@ jobs:
       BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
       BACKUP_DRIVE_ACCOUNT_EMAIL: ${{ secrets.BACKUP_DRIVE_ACCOUNT_EMAIL }}
       BACKUP_DRIVE_FOLDER_ID: ${{ secrets.BACKUP_DRIVE_FOLDER_ID }}
+      BACKUP_HEARTBEAT_URL: ${{ secrets.BACKUP_HEARTBEAT_URL }}
       NODE_EXTRA_CA_CERTS: ./certs/supabase-root-2021.crt
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +51,16 @@ jobs:
         if: inputs.mode != 'status'
         run: node studio/tools/media-ops.mjs backup --repository "$RUNNER_TEMP/website-backup" --drive yes
       - name: Inspect last complete backup
-        run: node studio/tools/media-ops.mjs drive-status
+        # Exit code 2 (job failure) when the newest complete snapshot is older
+        # than one daily cycle plus slack, or missing.
+        run: node studio/tools/media-ops.mjs drive-status --max-age-hours 30
+      # Dead-man alert (healthchecks.io-style URL in the environment secret).
+      # Success pings the URL, failure pings URL/fail; a missing ping alerts on
+      # its own, which also covers GitHub pausing schedules on idle repositories.
+      - name: Report success to heartbeat monitor
+        if: success() && env.BACKUP_HEARTBEAT_URL != ''
+        run: curl -fsS -m 10 --retry 3 -o /dev/null "$BACKUP_HEARTBEAT_URL" || true
+      - name: Report failure to heartbeat monitor
+        if: failure() && env.BACKUP_HEARTBEAT_URL != ''
+        run: curl -fsS -m 10 --retry 3 -o /dev/null "${BACKUP_HEARTBEAT_URL%/}/fail" || true
       # Intentionally no artifacts containing customer data or database snapshots.
-      # The production max-age threshold and independent missing-run notifier
-      # must be configured after the owner chooses the alert channel and timing.

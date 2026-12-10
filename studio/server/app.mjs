@@ -39,6 +39,8 @@ import {readFile} from 'node:fs/promises';
 import {openDatabase,id,hashPassword,verifyPassword} from './db.mjs';
 import {createStorage} from './storage.mjs';
 import {requestSecurity} from './request-security.mjs';
+import {registerHealth} from './health.mjs';
+import {logRequestError} from './error-log.mjs';
 const digest=t=>createHash('sha256').update(t).digest('hex');
 const mediaSources=p=>{const version=p.filename&&p.filename!==p.id?digest(p.filename).slice(0,16):'';return {src:'/media/'+p.id+(version?'?v='+version:''),thumb:'/media/'+p.id+'?size=thumb'+(version?'&v='+version:'')};};
 const categories=['wedding','prewedding','portrait','lifestyle','event','birthday','teambuilding'];
@@ -142,7 +144,7 @@ export async function createApp(options={}){
  const freelancerAlbum=async key=>{const a=await findAlbum(db,key);return a&&a.status==='published'?albumDTO(a):null;};
  registerFreelancerSite({app,db,settings,portfolioCards,freelancerAlbum,googleCalendar,env,rate,production});
  app.get('/api/site',asyncRoute(async(req,res)=>res.json(await settings())));
- app.get('/api/health',async(req,res)=>{try{await db.get('SELECT key FROM settings LIMIT 1');res.json({ok:true});}catch{res.status(503).json({ok:false});}});
+ registerHealth(app,{db,storage:rawStorage,env});
  app.get('/api/portfolio',asyncRoute(async(req,res)=>{if(req.query.view==='cards')return res.json(await portfolioCards());const rows=await db.all("SELECT * FROM albums WHERE status='published' ORDER BY created DESC");await sendCatalog(req,res,await albumDTOs(rows));}));
  app.get('/api/albums/:key',asyncRoute(async(req,res)=>{const a=await findAlbum(db,req.params.key);if(!a||!await allowed(req,a))throw fail(404,'Không tìm thấy bộ ảnh.');await sendCatalog(req,res,await albumDTO(a));}));
  app.get('/api/gallery/:id',asyncRoute(async(req,res)=>{const a=await db.get("SELECT * FROM albums WHERE id=? AND status='private'",[req.params.id]);if(!a)throw fail(404,'Bộ ảnh riêng không còn khả dụng. Bạn hãy liên hệ nhiếp ảnh gia để kiểm tra lại đường dẫn.');if(!await allowed(req,a))return res.json({locked:true});await sendCatalog(req,res,await albumDTO(a));}));
@@ -571,6 +573,6 @@ export async function createApp(options={}){
  });
  app.get(['/', '/portfolio','/about','/contact','/admin','/album/:key','/gallery/:id'],page);
  app.use((req,res)=>res.status(404).send(shell.replaceAll('__TITLE__','Không tìm thấy trang').replaceAll('__DESCRIPTION__','').replaceAll('__CANONICAL__','').replaceAll('__ROBOTS__','noindex').replaceAll('__OG_META__','').replaceAll('__STRUCTURED_DATA__','').replaceAll('__ANALYTICS__','')));
- app.use((err,req,res,next)=>{if(res.headersSent)return next(err);if(err.code==='MEDIA_LOCKED')return res.status(503).set('Retry-After','30').json({code:err.code,error:err.message});const status=err instanceof multer.MulterError?422:err.status||500;if(status>=500)console.error('Request failed:',err.name);res.status(status).json({...(err.fields?{fields:err.fields}:{}),error:status>=500?'Hệ thống chưa xử lý được thao tác này. Vui lòng thử lại sau ít phút.':err instanceof multer.MulterError?`Mỗi lần tải tối đa 8 ảnh, dung lượng tối đa ${uploadSizeLabel} mỗi ảnh.`:err.message});});
+ app.use((err,req,res,next)=>{if(res.headersSent)return next(err);if(err.code==='MEDIA_LOCKED')return res.status(503).set('Retry-After','30').json({code:err.code,error:err.message});const status=err instanceof multer.MulterError?422:err.status||500;if(status>=500)res.set('X-Request-Id',logRequestError(err,req,status));res.status(status).json({...(err.fields?{fields:err.fields}:{}),error:status>=500?'Hệ thống chưa xử lý được thao tác này. Vui lòng thử lại sau ít phút.':err instanceof multer.MulterError?`Mỗi lần tải tối đa 8 ảnh, dung lượng tối đa ${uploadSizeLabel} mỗi ảnh.`:err.message});});
  return {app,db,storage,mailer,mediaControl,photoCleanup:deletedPhotos,feedback,feedbackDispatcher,inquiryDispatcher};
 }

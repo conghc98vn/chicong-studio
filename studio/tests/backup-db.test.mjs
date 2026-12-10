@@ -31,13 +31,17 @@ process.exitCode = Number(process.env.DUMP_EXIT || 0);
 `, {mode: 0o700});
   // Force two runs to share a timestamp, independently of machine speed.
   await writeFile(path.join(bin, 'date'), '#!/bin/sh\nprintf "%s\\n" "20261023_120000"\n', {mode: 0o700});
+  // Fake curl records heartbeat pings; it never touches the network.
+  const pingsFile = path.join(root, 'pings.log');
+  await writeFile(path.join(bin, 'curl'), `#!/bin/sh\nfor last; do :; done\nprintf "%s\\n" "$last" >> "${pingsFile}"\n`, {mode: 0o700});
   const env = {
     PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter),
     STUDIO_BACKUP_DIR: destination, STUDIO_ENV_FILE: envFile,
     ARGUMENTS_FILE: argumentsFile, SQL_FILE: path.join(root, 'fixture.sql')
   };
   return {
-    destination, envFile, argumentsFile,
+    destination, envFile, argumentsFile, pingsFile,
+    pings: async () => (await readFile(pingsFile, 'utf8').catch(() => '')).split('\n').filter(Boolean),
     run: overrides => execute('/bin/bash', [script], {env: {...env, ...overrides}}),
     close: () => rm(root, {recursive: true, force: true})
   };
@@ -86,5 +90,21 @@ test('Concurrent SQL backups in the same second keep separate complete archives'
     const names = await readdir(f.destination);
     assert.equal(names.length, 2);
     for (const name of names) assert.equal(gunzipSync(await readFile(path.join(f.destination, name))).toString(), sql);
+  } finally {await f.close();}
+});
+
+test('Heartbeat pings success, failure and missing configuration without changing the result', async () => {
+  const f = await fixture();
+  try {
+    await f.run();
+    assert.deepEqual(await f.pings(), [], 'no URL configured means no ping');
+    await writeFile(f.envFile, `DATABASE_URL='${database}'\nBACKUP_HEARTBEAT_URL=https://hc.example.test/ping/abc/\n`);
+    await f.run();
+    assert.deepEqual(await f.pings(), ['https://hc.example.test/ping/abc']);
+    await assert.rejects(f.run({DUMP_EXIT: '1'}), error => error.code === 1);
+    assert.deepEqual(await f.pings(), ['https://hc.example.test/ping/abc', 'https://hc.example.test/ping/abc/fail']);
+    await writeFile(f.envFile, `BACKUP_HEARTBEAT_URL=https://hc.example.test/ping/abc\n`);
+    await assert.rejects(f.run(), error => /DATABASE_URL not found/.test(error.stderr));
+    assert.equal((await f.pings()).at(-1), 'https://hc.example.test/ping/abc/fail');
   } finally {await f.close();}
 });
