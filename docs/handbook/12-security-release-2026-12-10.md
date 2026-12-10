@@ -71,3 +71,50 @@ Release gom PR #3 và PR #4 (rebase vào `main`). Đây là release đầy đủ
 - **Cấu hình chưa có giá trị:** `HEALTH_TOKEN` (web), `BACKUP_HEARTBEAT_URL` (GitHub environment `website-backup` và `.env` VPS cho cron SQL), uptime monitor. Workflow backup đã có lịch từ khi merge vào `main`; lượt chạy theo lịch đầu tiên cần được xem kết quả.
 - **2 gallery riêng tư không mật khẩu:** ai có link `/gallery/<id>` vẫn xem/chọn/tải được, đúng thiết kế. Cân nhắc đặt mật khẩu nếu cần giới hạn người xem.
 - **Nghiệm thu chưa làm:** email inbox thật, full cloud restore, kill/reboot worker giữa import, benchmark JPEG.
+
+## 6. Release hiệu năng `9b574fd` (cùng ngày)
+
+Release thứ hai trong ngày, gồm PR #6:
+- `settings` được cache trong bộ nhớ ở production 30 giây; tiến trình web xóa cache ngay khi ghi cài đặt hoặc ảnh chân dung.
+- `findAlbum` gộp thành 1 query.
+- Pool PostgreSQL của web lên 6 (`DATABASE_POOL_MAX`); worker và công cụ vận hành giữ 3.
+
+Không đổi schema hay dependency. Đo trước release: mỗi query tới Supabase Seoul mất khoảng 93 ms từ VPS Hà Nội.
+
+| Mục | Giá trị |
+|---|---|
+| Source runtime | `9b574fdaf82023dfa865f6f417914cf5ce40d46d` — `perf: cut database round trips on public pages` |
+| Release folder | `20261210T063614318Z-8b21176e` |
+| Kích hoạt | 10/12/2026 lúc 13:58:35 giờ Việt Nam (06:58:35 UTC) |
+| CI | run 48488168436: `test` và `browser-smoke` **success** |
+| Source rollback | `/var/www/chicongphoto-releases/rollback-20261210-active-45e4feb` |
+| `.env` trước release | `/root/chicongphoto.env.before-20261210-9b574fd` |
+| Baseline | `/var/backups/chicongphoto/production-baseline-20261210-9b574fd`, run `2026-12-10T06-46-31-164Z-61ae7e0f-…`, 4.355 object, verify đạt trên VPS và bản sao `../_chicong-local-archive/production-baseline-20261210-9b574fd/` |
+
+**Sự cố trong lượt:**
+- **Lượt backup đầu bị ngắt giữa chừng.** Kết nối SSH của máy thực hiện bị đứt nên tiến trình trên VPS dừng theo. Run `2026-12-10T06-37-20-612Z-…` nằm lại ở trạng thái `copying`, chưa ghi snapshot và **không được dùng**. Lease vẫn còn hiệu lực; đã chạy lại bằng `nohup` (log `/root/baseline-9b574fd.log`) và đạt.
+- **Thay source chạy bằng script tách khỏi SSH:** `/root/activate-9b574fd.sh`, log `/root/activate-9b574fd.log`. Script dùng `rsync --chmod=D755,F644` và tự khôi phục source rollback nếu một bước lỗi. Lượt này không cần đến rollback. Từ nay mọi bước dài trên VPS đều chạy theo cách này.
+
+**LIVE sau kích hoạt:**
+- **Dữ liệu và media:** DB 10 album, 1.546 ảnh, 31 lựa chọn, 1 inquiry. Inventory 4.355 object, thiếu 0.
+- **Route, worker và lease:** các route chính trả 200, admin chưa đăng nhập trả 401, link feedback sai trả 403. Worker heartbeat `idle`, lease đã unlock.
+- **Thời gian xử lý của server** (đo trên VPS, trung bình 3 lần):
+
+| Route | Trước | Sau |
+|---|---|---|
+| Trang chủ | ~290 ms | ~179 ms |
+| `/portfolio` | ~285 ms | ~176 ms |
+| `/contact` | ~281 ms | ~172 ms |
+| `/api/site` | 187 ms | 86 ms |
+| `/api/portfolio` (lượt ấm) | 264–336 ms | ~196 ms |
+| `/api/albums/:slug` | — | ~190 ms |
+
+- **Trình duyệt, trang album, khi trình duyệt đã có sẵn ảnh:**
+  - Thời gian trung bình mỗi ảnh giảm từ 747 ms còn 289 ms; chậm nhất từ 1.212 ms còn 851 ms.
+  - LCP chưa cải thiện (khoảng 3 giây): trang chỉ hiển thị sau khi tải xong 27 module JS và hai API.
+  - Lượt đầu với cache trống: LCP khoảng 5,9 giây.
+
+**Còn mở về hiệu năng:**
+- Nhóm 2: nhúng dữ liệu album vào HTML, chỉ tải module admin khi vào `/admin`, đánh version cho JS/CSS để cache lâu.
+- Nhóm 3: thêm bản ảnh cỡ trung khoảng 1400px cho lưới ảnh.
+- Cân nhắc chuyển DB sang vùng gần Việt Nam hơn.
