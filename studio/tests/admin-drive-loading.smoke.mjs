@@ -16,7 +16,8 @@ try {
   const context = await browser.newContext();
   const page = await context.newPage();
   const requests = [], errors = [];
-  page.on('request', request => requests.push(new URL(request.url()).pathname));
+  // Public assets load from /app/v/<content hash>/; compare by logical path.
+  page.on('request', request => requests.push(new URL(request.url()).pathname.replace(/^\/app\/v\/[0-9a-f]+\//, '/app/')));
   page.on('pageerror', error => errors.push(error.message));
   for (const route of ['/', '/portfolio', '/about', '/contact', '/admin']) {
     await page.goto(base + route);
