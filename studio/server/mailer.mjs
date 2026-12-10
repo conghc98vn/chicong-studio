@@ -1,5 +1,16 @@
 import { inquiryNotice, budgetLabel } from '../web/ui-copy.mjs';
 import {connect as connectSocket} from 'node:net';
+import {INQUIRY_FORM_SERVICES} from '../web/inquiry-validation.mjs';
+
+// The client confirmation goes to whatever address the public form received.
+// Repeat only what a real visitor typed as their name (no links/domains, short)
+// and a service from the form's own list, so it cannot carry spam text.
+const LINK_PATTERN=/(?:https?:\/\/|www\.)\S*|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+/giu;
+export function clientEmailName(value){
+  const cleaned=String(value||'').replace(LINK_PATTERN,' ').replace(/[\r\n\t]+/g,' ').replace(/\s+/g,' ').trim().slice(0,60).trim();
+  return cleaned||'bạn';
+}
+const clientEmailService=value=>INQUIRY_FORM_SERVICES.includes(value)?value:'Chưa chọn dịch vụ';
 
 /**
  * ChiCong Studio Email Notification Service
@@ -126,8 +137,10 @@ Mở trang quản trị: ${adminUrl}
 export function buildClientEmail({ inquiry, reference, settings, siteUrl = 'https://chicongphoto.vn' }) {
   const brandName = String(settings?.brand || 'ChiCong');
   const brand = escapeHtml(brandName);
-  const name = escapeHtml(inquiry.name);
-  const service = escapeHtml(inquiry.service || 'Chưa chọn dịch vụ');
+  const clientName = clientEmailName(inquiry.name);
+  const clientService = clientEmailService(inquiry.service);
+  const name = escapeHtml(clientName);
+  const service = escapeHtml(clientService);
   const date = escapeHtml(inquiry.date || 'Chưa xác định');
   const responseText = settings?.responseNote || 'Mình sẽ dựa trên thông tin hai bạn đã gửi để trao đổi thêm về buổi chụp.';
   const responseNote = escapeHtml(responseText);
@@ -205,11 +218,11 @@ export function buildClientEmail({ inquiry, reference, settings, siteUrl = 'http
 </body>
 </html>`;
 
-  const text = `Chào ${inquiry.name},
+  const text = `Chào ${clientName},
 
 Cảm ơn hai bạn đã gửi yêu cầu tư vấn cho ${brandName}. Mình đã nhận được những thông tin sau:
 - Mã yêu cầu: #${reference}
-- Dịch vụ quan tâm: ${inquiry.service || 'Chưa chọn dịch vụ'}
+- Dịch vụ quan tâm: ${clientService}
 - Ngày dự kiến: ${inquiry.date || 'Chưa xác định'}
 
 ${responseText}

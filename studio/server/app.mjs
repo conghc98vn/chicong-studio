@@ -88,6 +88,15 @@ export async function createApp(options={}){
  // Express middleware requires next(), unlike terminal route handlers.
  const requireAdmin=(req,res,next)=>{req.uploadTrace?.mark('authenticate');session(req,'studio_admin').then(s=>{if(!s?.admin_id)throw fail(401,'Vui lòng đăng nhập để vào trang quản trị.');req.admin=s.admin_id;req.uploadTrace?.mark('receive_body');next();}).catch(next);};
  const allowed=async(req,a,connection=db)=>{if(a.status==='published')return true;if((await session(req,'studio_admin',connection))?.admin_id)return true;if(a.status==='private'){let password=a.password;if(password===undefined){const row=await connection.get('SELECT password FROM albums WHERE id=?',[a.id]);password=row?.password;}if(!password)return true;const s=await session(req,'gallery_'+a.id,connection);return s?.album_id===a.id;}return false;};
+ // Slug-addressed routes (/album/:key, /api/albums/:key...) serve the public
+ // portfolio. A private gallery without a password needs no session on its
+ // random /gallery/:id link, so a guessable title slug must not open it: here a
+ // private album also requires an existing gallery session for that album.
+ const allowedBySlug=async(req,a)=>{
+  if(a.status==='published')return true;
+  if((await session(req,'studio_admin'))?.admin_id)return true;
+  return a.status==='private'&&(await session(req,'gallery_'+a.id))?.album_id===a.id;
+ };
  const makeSession=async(res,{admin,album})=>{await db.run('DELETE FROM sessions WHERE expires<?',[Date.now()]);const token=randomBytes(32).toString('hex');const age=admin?12*3600000:7*86400000;await db.run('INSERT INTO sessions(token,admin_id,album_id,expires) VALUES(?,?,?,?)',[digest(token),admin||null,album||null,Date.now()+age]);res.cookie(admin?'studio_admin':'gallery_'+album,token,{httpOnly:true,sameSite:'strict',secure:production,maxAge:age,path:'/'});};
  let nextRateCleanup=0;
  const rate=async(req,key,max=10)=>{
@@ -97,7 +106,25 @@ export async function createApp(options={}){
   const row=await db.get('INSERT INTO rate_limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN rate_limits.expires<? THEN 1 ELSE rate_limits.count+1 END,expires=CASE WHEN rate_limits.expires<? THEN ? ELSE rate_limits.expires END WHERE rate_limits.expires<? OR rate_limits.count<? RETURNING count',[k,time+900000,time,time,time+900000,time,max]);
   if(!row)throw fail(429,'Bạn đã thao tác nhiều lần liên tiếp. Vui lòng thử lại sau 15 phút.');
  };
+ // Give back one attempt, e.g. after a successful unlock: only failures should
+ // count towards a brute-force limit shared by a family on one network.
+ const refundRate=(req,key)=>db.run('UPDATE rate_limits SET count=CASE WHEN count>0 THEN count-1 ELSE 0 END WHERE key=?',[digest(key+':'+req.ip)]);
+ // Unknown login emails still pay for one scrypt, so timing does not reveal the admin email.
+ const decoyPasswordHash=hashPassword(randomBytes(16).toString('hex'));
  const settings=async()=>currentCopy(Object.fromEntries((await db.all('SELECT * FROM settings')).filter(r=>!r.key.startsWith('feedback_')).map(r=>[r.key,r.value])));
+ // Visitors get settings without the partner (freelancer) content, which the
+ // freelancer host renders server-side behind its own price code, and with
+ // curated home selections limited to albums that are still published.
+ // Pages that already loaded every published album pass their ids to skip a query.
+ const publicSettings=async(s,publishedIds)=>{
+  const out=Object.fromEntries(Object.entries(s).filter(([key])=>!key.startsWith('freelancer')));
+  const published=new Set(publishedIds||(await db.all("SELECT id FROM albums WHERE status='published'")).map(row=>row.id));
+  for(const key of ['heroSelection','storySelection']){
+   if(!out[key])continue;
+   try{const choices=JSON.parse(out[key]);if(Array.isArray(choices))out[key]=JSON.stringify(choices.filter(choice=>published.has(choice?.albumId)));}catch{}
+  }
+  return out;
+ };
  const inquiryDispatcher=createInquiryDispatcher({db,env:inquiryEnv,mailer});
  const albumDTOs=async(rows,admin=false)=>{
   if(!rows.length)return [];
@@ -143,10 +170,10 @@ export async function createApp(options={}){
  };
  const freelancerAlbum=async key=>{const a=await findAlbum(db,key);return a&&a.status==='published'?albumDTO(a):null;};
  registerFreelancerSite({app,db,settings,portfolioCards,freelancerAlbum,googleCalendar,env,rate,production});
- app.get('/api/site',asyncRoute(async(req,res)=>res.json(await settings())));
+ app.get('/api/site',asyncRoute(async(req,res)=>{const s=await settings();res.json((await session(req,'studio_admin'))?.admin_id?s:await publicSettings(s));}));
  registerHealth(app,{db,storage:rawStorage,env});
  app.get('/api/portfolio',asyncRoute(async(req,res)=>{if(req.query.view==='cards')return res.json(await portfolioCards());const rows=await db.all("SELECT * FROM albums WHERE status='published' ORDER BY created DESC");await sendCatalog(req,res,await albumDTOs(rows));}));
- app.get('/api/albums/:key',asyncRoute(async(req,res)=>{const a=await findAlbum(db,req.params.key);if(!a||!await allowed(req,a))throw fail(404,'Không tìm thấy bộ ảnh.');await sendCatalog(req,res,await albumDTO(a));}));
+ app.get('/api/albums/:key',asyncRoute(async(req,res)=>{const a=await findAlbum(db,req.params.key);if(!a||!await allowedBySlug(req,a))throw fail(404,'Không tìm thấy bộ ảnh.');await sendCatalog(req,res,await albumDTO(a));}));
  app.get('/api/gallery/:id',asyncRoute(async(req,res)=>{const a=await db.get("SELECT * FROM albums WHERE id=? AND status='private'",[req.params.id]);if(!a)throw fail(404,'Bộ ảnh riêng không còn khả dụng. Bạn hãy liên hệ nhiếp ảnh gia để kiểm tra lại đường dẫn.');if(!await allowed(req,a))return res.json({locked:true});await sendCatalog(req,res,await albumDTO(a));}));
  app.post('/api/gallery/:id/unlock',asyncRoute(async(req,res)=>{
   await rate(req,'gallery-attempt',60);
@@ -163,12 +190,15 @@ export async function createApp(options={}){
    if(!a||(a.password&&!verifyPassword(clean(req.body.password,200),a.password)))throw invalid();
    await tx.run('INSERT INTO sessions(token,admin_id,album_id,expires) VALUES(?,NULL,?,?)',[digest(token),a.id,Date.now()+age]);
   });
+  if(candidate.password)await refundRate(req,'gallery:'+req.params.id);
+  // Gallery unlocks are the most frequent session writes; purge expired rows here too.
+  await db.run('DELETE FROM sessions WHERE expires<?',[Date.now()]);
   res.cookie('gallery_'+req.params.id,token,{httpOnly:true,sameSite:'strict',secure:production,maxAge:age,path:'/'});
   res.json({success:true});
  }));
  app.post('/api/gallery/:id/logout',asyncRoute(async(req,res)=>{const token=cookies(req)['gallery_'+req.params.id];if(token)await db.run('DELETE FROM sessions WHERE token=?',[digest(token)]);res.clearCookie('gallery_'+req.params.id,{path:'/',httpOnly:true,sameSite:'strict',secure:production});res.json({success:true});}));
  registerGallerySelection(app,{db,allowed,requireRevisions:env.DRIVE_SYNC_ENABLED==='true'});
- registerGalleryDownloads(app,{db,storage,allowed});
+ registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug});
  app.get('/media/:id', asyncRoute(async (req, res) => {
   const started = performance.now();
   const controller = new AbortController();
@@ -263,7 +293,7 @@ export async function createApp(options={}){
  }));
  app.get('/api/admin/session',asyncRoute(async(req,res)=>{const admin=await session(req,'studio_admin');res.json({authenticated:!!admin?.admin_id,needsSetup:!await db.get('SELECT id FROM admins LIMIT 1')});}));
  app.post('/api/admin/setup',asyncRoute(async(req,res)=>{await rate(req,'setup',5);if(await db.get('SELECT id FROM admins LIMIT 1'))throw fail(409,'Tài khoản quản trị đã được tạo.');if((!req.localSetup||env.SETUP_TOKEN)&&(!env.SETUP_TOKEN||req.body.token!==env.SETUP_TOKEN))throw fail(403,'Vui lòng nhập mã thiết lập đã cấu hình trong SETUP_TOKEN.');const email=clean(req.body.email,150),password=clean(req.body.password,200);if(!validEmail(email)||password.length<12)throw fail(422,'Vui lòng nhập email hợp lệ và mật khẩu từ 12 ký tự.');const admin='owner';try{await db.run('INSERT INTO admins(id,email,password) VALUES(?,?,?)',[admin,email,hashPassword(password)]);}catch{throw fail(409,'Tài khoản quản trị đã được tạo. Vui lòng đăng nhập.');}await makeSession(res,{admin});res.status(201).json({success:true});}));
- app.post('/api/admin/login',asyncRoute(async(req,res)=>{await rate(req,'login',8);const a=await db.get('SELECT * FROM admins WHERE email=?',[clean(req.body.email,150)]);if(!a||!verifyPassword(clean(req.body.password,200),a.password))throw fail(401,'Email hoặc mật khẩu chưa đúng.');await makeSession(res,{admin:a.id});res.json({success:true});}));
+ app.post('/api/admin/login',asyncRoute(async(req,res)=>{await rate(req,'login',8);const a=await db.get('SELECT * FROM admins WHERE email=?',[clean(req.body.email,150)]);const passwordOk=verifyPassword(clean(req.body.password,200),a?a.password:decoyPasswordHash);if(!a||!passwordOk)throw fail(401,'Email hoặc mật khẩu chưa đúng.');await makeSession(res,{admin:a.id});res.json({success:true});}));
  app.post('/api/admin/logout',requireAdmin,asyncRoute(async(req,res)=>{const t=cookies(req).studio_admin;await db.run('DELETE FROM sessions WHERE token=?',[digest(t)]);res.clearCookie('studio_admin',{path:'/',httpOnly:true,sameSite:'strict',secure:production});res.json({success:true});}));
  app.use('/api/admin',requireAdmin);
  const feedback=registerFeedbackRoutes(app,{db,env:feedbackEnv,mailer,wake:()=>feedbackDispatcher.wake()});
@@ -533,7 +563,7 @@ export async function createApp(options={}){
   let imagePhoto,description=s.intro,canonicalPath=req.path,matchedAlbum;
   if(albumPage||galleryPage){
    const a=albumPage?await findAlbum(db,req.params.key):await db.get('SELECT * FROM albums WHERE id=?',[req.params.id]);
-   if(!a||(galleryPage&&a.status!=='private')||(albumPage&&!await allowed(req,a)))res.status(404);
+   if(!a||(galleryPage&&a.status!=='private')||(albumPage&&!await allowedBySlug(req,a)))res.status(404);
    else if(a.status==='published'){
     matchedAlbum=a;
     canonicalPath='/album/'+a.slug;
@@ -566,7 +596,7 @@ export async function createApp(options={}){
   // Match the loading container independently of its user-facing wording.
   const bodyShell=initialBody?shell.replace(/<main id="main" class="loading">[\s\S]*?<\/main>/,()=>initialBody):shell;
   // Only public data goes into HTML; escape script delimiters without enabling inline JS.
-  const pageData=!privatePage&&res.statusCode!==404?`<script type="application/json" id="page-data">${JSON.stringify({path:req.path,site:s,...(cards?{albums:cards}:{})}).replace(/</g,'\\u003c')}</script>`:'';
+  const pageData=!privatePage&&res.statusCode!==404?`<script type="application/json" id="page-data">${JSON.stringify({path:req.path,site:await publicSettings(s,cards?.map(a=>a.id)),...(cards?{albums:cards}:{})}).replace(/</g,'\\u003c')}</script>`:'';
   const preload=hero?[['(max-width:750px)',hero.tall,heroMobileSizes(hero.tall)],['(min-width:750.01px)',hero.wide,heroDesktopSizes]].map(([media,photo,sizes])=>`<link rel="preload" as="image" fetchpriority="high" media="${media}" href="${escape(photo.thumb)}" imagesrcset="${escape(imageSources(photo))}" imagesizes="${sizes}">`).join(''):'';
   const values={__TITLE__:escape(title),__DESCRIPTION__:escape(description),__CANONICAL__:escape(url+canonicalPath),__ROBOTS__:!indexing||privatePage||res.statusCode===404?'noindex,nofollow':'index,follow',__OG_META__:og+preload,__STRUCTURED_DATA__:structuredData+pageData,__ANALYTICS__:analytics};
   res.send(bodyShell.replace(/__TITLE__|__DESCRIPTION__|__CANONICAL__|__ROBOTS__|__OG_META__|__STRUCTURED_DATA__|__ANALYTICS__/g,key=>values[key]));

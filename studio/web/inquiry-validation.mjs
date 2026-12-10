@@ -1,4 +1,8 @@
 // Shared validation keeps public form errors consistent with the API.
+// Values of the public form's "Cách chụp" select. The API still stores any
+// service text for the studio, but the automatic client email only repeats
+// one of these, so the form cannot be used to mail arbitrary text.
+export const INQUIRY_FORM_SERVICES=Object.freeze(['Mình muốn được tư vấn thêm','Chụp ảnh cưới bằng máy số','Chụp ảnh cưới bằng film','Kết hợp film và máy số']);
 export function validateInquiry(input, today = '') {
  const limits={name:100,email:150,phone:30,date:10,service:100,budget:100,message:5000};
  const data={},fields={};
