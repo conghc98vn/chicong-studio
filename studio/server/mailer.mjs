@@ -1,5 +1,6 @@
 import { inquiryNotice, budgetLabel } from '../web/ui-copy.mjs';
 import {connect as connectSocket} from 'node:net';
+import {createHash} from 'node:crypto';
 import {INQUIRY_FORM_SERVICES} from '../web/inquiry-validation.mjs';
 
 // The client confirmation goes to whatever address the public form received.
@@ -262,13 +263,13 @@ export function createMailer(env = process.env, options = {}) {
   const timeoutMs = options.timeoutMs ?? 15000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw Error('Mail timeout must be between 1 and 30000ms');
 
-  async function sendEmail({ to, subject, html, text, from = emailFrom, replyTo }) {
+  async function sendEmail({ to, subject, html, text, from = emailFrom, replyTo, idempotencyKey }) {
     if (!isEnabled) {
       return { success: false, skipped: true, reason: 'no_provider' };
     }
 
     if (options.send) {
-      return options.send({ to, subject, html, text, from, replyTo });
+      return options.send({ to, subject, html, text, from, replyTo, idempotencyKey });
     }
 
     if (provider === 'resend') {
@@ -281,11 +282,18 @@ export function createMailer(env = process.env, options = {}) {
         ...(replyTo ? { reply_to: replyTo } : {})
       };
 
+      // A retried outbox row reuses its key, so Resend sends it at most once even
+      // when our acceptance write or the HTTP response was lost. The payload hash
+      // gives a changed message (e.g. a corrected recipient) a fresh key.
+      const dedupe = idempotencyKey
+        ? `${idempotencyKey}:${createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 32)}`.slice(0, 256)
+        : null;
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${resendApiKey}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...(dedupe ? { 'Idempotency-Key': dedupe } : {})
         },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(timeoutMs)
