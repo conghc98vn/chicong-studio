@@ -13,10 +13,19 @@ export function hashPassword(value){const salt=randomBytes(16).toString('hex');r
 export function verifyPassword(value,stored){try{const [salt,key]=stored.split(':');const actual=scryptSync(value,salt,64);const expected=Buffer.from(key,'hex');return actual.length===expected.length&&timingSafeEqual(actual,expected);}catch{return false;}}
 // Callers select the database explicitly. A local fixture must never inherit
 // a production URL merely because it was exported in the parent terminal.
-export async function openDatabase(dir,{url=null,initialize=true}={}){
+// Web pool size. Parallel image requests each need a query; with three
+// connections a page of thumbnails queued behind each other (~90 ms per round
+// trip in production). Keep the total within the Supabase pooler's per-user
+// client limit, shared with the Drive worker and backup runners (3 each).
+// Override with DATABASE_POOL_MAX.
+export function webPoolSize(env=process.env){
+ const value=Number(env.DATABASE_POOL_MAX);
+ return Number.isInteger(value)&&value>=1&&value<=20?value:6;
+}
+export async function openDatabase(dir,{url=null,initialize=true,poolMax=3}={}){
  let db;
  if(url){
-  const pool=new pg.Pool({connectionString:url,max:3,connectionTimeoutMillis:15000});
+  const pool=new pg.Pool({connectionString:url,max:poolMax,connectionTimeoutMillis:15000});
   // pg removes failed idle clients, but its unhandled pool error would otherwise
   // terminate the web/worker process. Never log credentials or raw server text.
   pool.on('error',error=>console.error('Database idle connection failed:',/^[A-Z0-9]{5}$/.test(error?.code||'')?error.code:'CONNECTION_ERROR'));
