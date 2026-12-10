@@ -22,13 +22,13 @@ Album lớn phân trang ở giao diện: admin 120 ảnh/trang khi hơn 240 ản
 
 ## 3. Gallery và lựa chọn của khách
 
-Tạo bộ ảnh **Riêng tư**, chọn có hoặc không có mật khẩu. Có mật khẩu cần ít nhất 8 ký tự và nên gửi riêng với link. **Riêng tư không mật khẩu cho phép bất kỳ ai có link xem/chọn/tải ảnh.** Kiểm bằng cửa sổ chưa đăng nhập trước khi giao khách.
+Tạo bộ ảnh **Riêng tư**, chọn có hoặc không có mật khẩu. Có mật khẩu cần ít nhất 8 ký tự và nên gửi riêng với link. **Riêng tư không mật khẩu cho phép bất kỳ ai có link xem/chọn/tải ảnh.** Từ bản vá 10/12/2026, chỉ link `/gallery/<id>` mở được gallery riêng tư; đường dẫn theo tên (`/album/<slug>`, kể cả slug cũ) trả 404 nếu chưa có phiên gallery hoặc phiên admin. Kiểm bằng cửa sổ chưa đăng nhập trước khi giao khách.
 
 Khách lưu/bỏ lưu ảnh trong lưới hoặc lightbox; lựa chọn tự lưu và đồng bộ giữa các tab. Từ 09/12/2026 gallery không còn nút **Gửi lựa chọn**; thanh dưới chỉ gồm số ảnh đã lưu, lọc ảnh đã lưu và tải ảnh.
 
 Studio xem số ảnh đã lưu ở Tổng quan/bộ ảnh, lọc **Khách chọn**, xuất CSV tên file theo thứ tự phần. Lượt gửi cũ (trước 09/12) được giữ thành lịch sử và gallery đó vẫn cần studio duyệt thay đổi từ Drive; gallery mới không tạo lượt gửi nên không bật khóa duyệt này.
 
-Khách tải từng ảnh hoặc tải ảnh đã chọn: mỗi phần tối đa 50 ảnh/100 MiB; nhiều phần được xử lý lần lượt. Máy chủ giới hạn hai lượt chuẩn bị download đồng thời, một lượt/album/process. Ảnh cũ thiếu JPEG sẽ chuyển từ WebP khi tải, có thể chậm hơn.
+Khách tải từng ảnh hoặc tải ảnh đã chọn: mỗi phần tối đa 50 ảnh/100 MiB; nhiều phần được xử lý lần lượt, tệp ZIP có số gói và đánh số ảnh nối tiếp. Máy chủ giới hạn hai lượt **chuẩn bị** download đồng thời cho gallery khách, một lượt/album/process; tải ảnh portfolio công khai dùng giới hạn riêng. Giới hạn 180 giây chỉ áp cho bước chuẩn bị; truyền tệp trên mạng chậm không bị cắt. Ảnh cũ thiếu JPEG sẽ chuyển từ WebP khi tải, có thể chậm hơn.
 
 Đổi mật khẩu/trạng thái album thu hồi phiên gallery cũ. Ảnh đã tải về máy khách không thể thu hồi bằng thay đổi này. Xóa ảnh khỏi web giữ bytes cũ ít nhất năm phút để lượt đọc đang chạy kết thúc; không xóa ảnh nguồn Drive/ổ studio.
 

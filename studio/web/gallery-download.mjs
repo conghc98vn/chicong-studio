@@ -30,11 +30,11 @@ function waitForRetry(milliseconds,signal){
  });
 }
 
-export async function fetchGalleryDownload(albumId,photos,{signal,onProgress=()=>{},onWaiting=()=>{},fetchImpl=fetch,maxBytes=downloadByteLimit}={}){
+export async function fetchGalleryDownload(albumId,photos,{signal,onProgress=()=>{},onWaiting=()=>{},onResponse=()=>{},fetchImpl=fetch,maxBytes=downloadByteLimit,part}={}){
  let response;
  for(let attempt=0;;attempt++){
   signal?.throwIfAborted();
-  response=await fetchImpl(`/api/gallery/${encodeURIComponent(albumId)}/download`,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({photos}),signal});
+  response=await fetchImpl(`/api/gallery/${encodeURIComponent(albumId)}/download`,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({photos,...(part?{part:part.number,first:part.first}:{})}),signal});
   const seconds=Number(response.headers.get('retry-after'));
   // A cancelled legacy JPEG conversion may still be finishing. Respect the
   // server's delay, with bounded retries that remain cancellable in the dialog.
@@ -52,6 +52,8 @@ export async function fetchGalleryDownload(albumId,photos,{signal,onProgress=()=
  const tooLarge=()=>Object.assign(Error('Tệp tải xuống quá lớn. Hãy chia thành gói nhỏ hơn rồi thử lại.'),{status:413});
  if(declared>maxBytes){await response.body?.cancel();throw tooLarge();}
  if(!response.body?.getReader)throw Error('Trình duyệt chưa hỗ trợ tải ảnh này. Hãy thử bằng Safari hoặc Chrome phiên bản mới.');
+ // The file is ready on the server; from here a slow connection only needs time.
+ onResponse();
  const reader=response.body.getReader(),chunks=[];let received=0,finished=false;
  try{
   while(true){
@@ -123,7 +125,7 @@ export function createGalleryDownloads({onExpired=()=>{},onSelectionChanged=()=>
    progressBox.hidden=false;progress.removeAttribute('value');
    try{
     let lastUpdate=0;
-    const result=await fetchGalleryDownload(albumId,parts[index].ids,{signal:controller.signal,onWaiting:()=>{
+    const result=await fetchGalleryDownload(albumId,parts[index].ids,{signal:controller.signal,part:parts.length>1?{number:index+1,first:parts[index].first}:undefined,onResponse:()=>clearTimeout(timeout),onWaiting:()=>{
      if(current.open)status.textContent='Máy chủ đang chuẩn bị ảnh. Sẽ thử lại sau ít giây.';
     },onProgress:(received,total)=>{
      if(!current.open)return;
@@ -140,7 +142,7 @@ export function createGalleryDownloads({onExpired=()=>{},onSelectionChanged=()=>
    }catch(failure){
     if(!current.open)return;
     status.textContent='';
-    if(controller.signal.aborted){if(timedOut)error.textContent='Tải ảnh mất quá lâu. Kiểm tra kết nối rồi thử lại.';else status.textContent='Đã hủy tải. Bạn có thể thử lại khi sẵn sàng.';}
+    if(controller.signal.aborted){if(timedOut){error.textContent='Tải ảnh mất quá lâu. Kiểm tra kết nối rồi thử lại.';if(parts[index].ids.length>1){smallerSize=Math.max(1,Math.floor(parts[index].ids.length/2));smaller.hidden=false;error.textContent='Chuẩn bị gói ảnh mất quá lâu. Chia thành gói nhỏ hơn để tải tiếp, hoặc kiểm tra kết nối rồi thử lại.';}}else status.textContent='Đã hủy tải. Bạn có thể thử lại khi sẵn sàng.';}
     else if(failure.status===401){close();await onExpired();}
     else if(failure.status===409){stale=true;error.textContent='Danh sách ảnh đã thay đổi. Hãy cập nhật danh sách trước khi tải lại.';refresh.hidden=false;}
     else if(failure.status===413&&parts[index].ids.length>1){smallerSize=Math.max(1,Math.floor(parts[index].ids.length/2));smaller.hidden=false;error.textContent='Gói ảnh quá lớn. Chia thành gói nhỏ hơn để tải tiếp; danh sách ảnh bạn chọn vẫn được giữ nguyên.';}
