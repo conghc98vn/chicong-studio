@@ -405,7 +405,7 @@ test('Public HTML hides fallback behind a loading screen until startup completes
    assert.match(initial,/<main id="main"><(?:h1|section)/);
    assert.doesNotMatch(initial,/class="loading"/);
    assert.match(html,/id="startup-status"/);
-   assert.match(html,/<script defer src="\/app\/bootstrap.js"><\/script>/);
+   assert.match(html,/<script defer src="\/app\/v\/[0-9a-f]{12}\/bootstrap.js"><\/script>/);
    assert.doesNotMatch(html,/<script type="module" src="\/app\/main.js"/);
   }
   const entry=await fetch(f.base+'/app/bootstrap.js');assert.equal(entry.status,200);
