@@ -9,7 +9,7 @@
 | Bước / công việc | Hướng dẫn chính |
 |---|---|
 | 0. Trạng thái, phạm vi và nguồn bằng chứng | Trang handbook này |
-| 1. Release đang chạy và LIVE smoke | [10 — Cleanup production 30/10](10-production-cleanup-2026-10-30.md) (server) và [11 — Thanh gallery 09/12](11-gallery-toolbar-2026-12-09.md) (giao diện gallery) |
+| 1. Release đang chạy và LIVE smoke | [12 — Release vá bảo mật 10/12](12-security-release-2026-12-10.md); trước đó [10 — Cleanup 30/10](10-production-cleanup-2026-10-30.md) và [11 — Thanh gallery 09/12](11-gallery-toolbar-2026-12-09.md) |
 | 2. Hiểu công nghệ, dữ liệu và đường đi request | [01 — Kiến trúc](01-kien-truc-va-cong-nghe.md) |
 | 3. Kiểm kê key, backup, phục hồi và xử lý sự cố | [02 — Vận hành và khôi phục](02-van-hanh-bi-mat-va-khoi-phuc.md) |
 | 4. Chạy test, thiết kế case và thực hành QA | [03 — Phòng lab QA](03-phong-lab-qa.md) |
@@ -23,7 +23,7 @@
 
 **CODE** là hành vi đọc từ source; **CONFIG** là cấu hình tham chiếu; **TEST** là kết quả thực chạy trong fixture cách ly; **REPORT** là kết quả từ biên bản có ngày; **LIVE** chỉ dùng cho thao tác trực tiếp trên hệ thống thật trong chính lượt đó. Không lấy một loại thay cho loại khác.
 
-Release `ae74fd2` đã được đưa lên production và kiểm trực tiếp ngày 30/10: health, public media, freelancer host, admin session, feedback guard, PM2 và worker đều đạt smoke; mapping media khớp baseline. Đây là cleanup khai báo không dùng, không đổi schema hoặc contract tính năng. Ngày 09/12 giao diện gallery được cập nhật từ source `bc15069` bằng cách thay hai file tĩnh, không restart và không đổi server/schema: thanh lựa chọn một hàng, bỏ nút **Gửi lựa chọn** ([biên bản 11](11-gallery-toolbar-2026-12-09.md)). Snapshot local trước release được giữ ở [07](../archive/handbook/07-cap-nhat-du-an-2026-10-28.md); revision, baseline và giới hạn nghiệm thu nằm ở [biên bản production 30/10](10-production-cleanup-2026-10-30.md).
+**Release hiện hành: `45e4feb`, kích hoạt 10/12/2026** (PR #3 vận hành + PR #4 vá bảo mật, tải ảnh, email, migration); baseline DB + 4.355 object verify trên VPS và máy local; LIVE smoke đạt; Caddy chuyển sang IP khách thật sau Cloudflare. Chi tiết, rollback và việc còn mở ở [biên bản 12](12-security-release-2026-12-10.md). Lịch sử: Release `ae74fd2` đã được đưa lên production và kiểm trực tiếp ngày 30/10: health, public media, freelancer host, admin session, feedback guard, PM2 và worker đều đạt smoke; mapping media khớp baseline. Đây là cleanup khai báo không dùng, không đổi schema hoặc contract tính năng. Ngày 09/12 giao diện gallery được cập nhật từ source `bc15069` bằng cách thay hai file tĩnh, không restart và không đổi server/schema: thanh lựa chọn một hàng, bỏ nút **Gửi lựa chọn** ([biên bản 11](11-gallery-toolbar-2026-12-09.md)). Snapshot local trước release được giữ ở [07](../archive/handbook/07-cap-nhat-du-an-2026-10-28.md); revision, baseline và giới hạn nghiệm thu nằm ở [biên bản production 30/10](10-production-cleanup-2026-10-30.md).
 
 ## 3. Trạng thái production theo report gần nhất
 
