@@ -26,7 +26,7 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [], driveRequests = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => {if (/\/app\/drive-/.test(request.url())) driveRequests.push(request.url());});
+  page.on('request', request => {if (/\/app\/(?:v\/[0-9a-f]+\/)?drive-/.test(request.url())) driveRequests.push(request.url());});
   await page.goto(base + '/gallery/' + album);
   await page.locator('.client-toolbar').waitFor();
   assert.equal(await page.locator('.photo-pagination').evaluate(el => getComputedStyle(el).display), 'flex', 'public pagination must be styled without loading the admin Drive stylesheet');
