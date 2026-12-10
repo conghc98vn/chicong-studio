@@ -118,3 +118,15 @@ Không đổi schema hay dependency. Đo trước release: mỗi query tới Sup
 - Nhóm 2: nhúng dữ liệu album vào HTML, chỉ tải module admin khi vào `/admin`, đánh version cho JS/CSS để cache lâu.
 - Nhóm 3: thêm bản ảnh cỡ trung khoảng 1400px cho lưới ảnh.
 - Cân nhắc chuyển DB sang vùng gần Việt Nam hơn.
+
+## 7. Cấu hình sau release và phát hiện về backup tự động
+
+- **Health check sâu:** đã đặt `HEALTH_TOKEN` (ngẫu nhiên, 32 byte) trong `.env` trên VPS và restart web. `/api/health?deep=1`:
+  - Thiếu token: trả 401.
+  - Có token (header Bearer hoặc query), gọi trực tiếp lẫn qua Cloudflare: trả 200. Cả 5 mục `database`, `storage`, `inquiryEmail`, `feedbackEmail`, `driveWorker` đều `ok`.
+  - Token chỉ nằm trên VPS. Lấy bằng `ssh chicong-vps 'grep ^HEALTH_TOKEN= /var/www/chicongphoto/.env'` để cấu hình uptime monitor; không đưa token vào Git hay chat.
+- **Workflow backup media chưa từng hoạt động.** Chạy tay chế độ `status` ([run 48492548811](https://github.com/conghc98vn/chicong-studio/actions/runs/48492548811)) thất bại với `Missing BACKUP_DRIVE_CLIENT_ID`.
+  - Environment `website-backup` tồn tại nhưng **không có secret hay variable nào**, và repo cũng không có.
+  - Đây là lượt chạy đầu tiên của workflow. Các "backup ngoài VPS" trước đây là baseline chạy tay từ VPS hoặc máy local, không qua GitHub Actions.
+  - Lịch 21:00 UTC sẽ thất bại cho tới khi có quyết định về nơi giữ credential cho runner backup: GitHub environment, hoặc chạy trên VPS bằng cron/systemd timer.
+- **Chưa cấu hình:** `BACKUP_HEARTBEAT_URL` và uptime monitor, vì cần tài khoản healthchecks.io và UptimeRobot của chủ dự án.
