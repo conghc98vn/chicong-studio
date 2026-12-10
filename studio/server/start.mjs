@@ -9,6 +9,7 @@ inquiryDispatcher.start();
 let stopping=false;
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{
  if(stopping)return;stopping=true;
- const drained=Promise.all([feedbackDispatcher.stop(),inquiryDispatcher.stop()]);
+ // A dispatcher failing while it stops must not skip media/DB cleanup below.
+ const drained=Promise.all([feedbackDispatcher.stop(),inquiryDispatcher.stop()]).catch(error=>console.error('Dispatcher stop failed:',error?.code||error?.name||'Error'));
  server.close(async()=>{await drained;await photoCleanup.close();await mediaControl.close();storage.close?.();await db.close();process.exit(0);});
 });

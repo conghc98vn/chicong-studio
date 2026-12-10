@@ -21,7 +21,21 @@ export async function openDatabase(dir,{url=null,initialize=true}={}){
   // terminate the web/worker process. Never log credentials or raw server text.
   pool.on('error',error=>console.error('Database idle connection failed:',/^[A-Z0-9]{5}$/.test(error?.code||'')?error.code:'CONNECTION_ERROR'));
   const connection=client=>{const query=(sql,p=[])=>{let i=0;return client.query(sql.replace(/\?/g,()=>'$'+(++i)),p);};return {all:async(s,p)=>(await query(s,p)).rows,get:async(s,p)=>(await query(s,p)).rows[0],run:async(s,p)=>({changes:(await query(s,p)).rowCount}),exec:s=>client.query(s),cloud:true};};
-  db={...connection(pool),close:()=>pool.end(),transaction:async fn=>{
+  // Fixed application-wide key for the schema migration advisory lock.
+  const migrationLockKey=72510417;
+  const migrateExclusively=async fn=>{
+   const client=await pool.connect();let broken;
+   try{
+    await client.query('SELECT pg_advisory_lock($1)',[migrationLockKey]);
+    try{
+     await client.query("SET lock_timeout = '5s'");
+     await fn(connection(client));
+    }finally{
+     try{await client.query('RESET lock_timeout');await client.query('SELECT pg_advisory_unlock($1)',[migrationLockKey]);}catch(error){broken=error;}
+    }
+   }finally{client.release(broken);}
+  };
+  db={...connection(pool),close:()=>pool.end(),migrateExclusively,transaction:async fn=>{
    const client = await pool.connect();
    let connectionError;
    // A checked-out client no longer has the pool's idle error listener. Keep
@@ -59,6 +73,19 @@ export async function openDatabase(dir,{url=null,initialize=true}={}){
   })};
  }
  if(!initialize)return db;
+ // The web app and the Drive worker both migrate at start. On PostgreSQL run it
+ // in one session under an advisory lock with a short lock_timeout, so two
+ // starts never race and an ALTER never queues behind a long transaction
+ // (which would stall every later query). A timeout fails the start; the
+ // process manager retries.
+ try{
+  if(db.cloud)await db.migrateExclusively(migrate);
+  else await migrate(db);
+ }catch(error){await db.close().catch(()=>{});throw error;}
+ return db;
+}
+
+async function migrate(db){
  await db.exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS admins(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,admin_id TEXT REFERENCES admins(id),album_id TEXT,expires BIGINT NOT NULL);
@@ -77,7 +104,13 @@ export async function openDatabase(dir,{url=null,initialize=true}={}){
  CREATE TABLE IF NOT EXISTS media_writers(id TEXT PRIMARY KEY,process_id TEXT NOT NULL,kind TEXT NOT NULL,started BIGINT NOT NULL);
  CREATE TABLE IF NOT EXISTS media_writes(key TEXT PRIMARY KEY,storage TEXT NOT NULL,sha256 TEXT NOT NULL,bytes BIGINT NOT NULL,state TEXT NOT NULL,created BIGINT NOT NULL);
  CREATE TABLE IF NOT EXISTS backup_runs(id TEXT PRIMARY KEY,created BIGINT NOT NULL,state TEXT NOT NULL,manifest_hash TEXT,detail TEXT NOT NULL DEFAULT '');`);
- if(db.cloud){await db.exec(['media_control','media_writers','media_writes','backup_runs','settings','admins','sessions','albums','album_sections','photos','selections','photo_upload_receipts','photo_cleanup','inquiries','blocked_dates','rate_limits'].map(t=>`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join('\n'));}
+ if(db.cloud){
+  // ENABLE ROW LEVEL SECURITY takes an exclusive table lock even when already on.
+  const tables=['media_control','media_writers','media_writes','backup_runs','settings','admins','sessions','albums','album_sections','photos','selections','photo_upload_receipts','photo_cleanup','inquiries','blocked_dates','rate_limits'];
+  const enabled=new Set((await db.all("SELECT c.relname FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relrowsecurity")).map(row=>row.relname));
+  const missing=tables.filter(t=>!enabled.has(t));
+  if(missing.length)await db.exec(missing.map(t=>`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join('\n'));
+ }
  // Additive migration: existing albums, photos and sessions stay intact.
  if(db.cloud)await db.exec('ALTER TABLE photos ADD COLUMN IF NOT EXISTS section_id TEXT REFERENCES album_sections(id) ON DELETE SET NULL;');
  else if(!(await db.all('PRAGMA table_info(photos)')).some(c=>c.name==='section_id'))await db.exec('ALTER TABLE photos ADD COLUMN section_id TEXT REFERENCES album_sections(id) ON DELETE SET NULL;');
@@ -104,5 +137,4 @@ export async function openDatabase(dir,{url=null,initialize=true}={}){
  const defaults=siteDefaults;
  const entries=Object.entries(defaults);
  await db.run('INSERT INTO settings(key,value) VALUES '+entries.map(()=>'(?,?)').join(',')+' ON CONFLICT(key) DO NOTHING',entries.flat());
- return db;
 }

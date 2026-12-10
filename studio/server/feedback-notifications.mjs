@@ -33,15 +33,17 @@ export function createFeedbackDispatcher({db,env=process.env,mailer,intervalMs=3
   const data=await db.transaction(async tx=>{const current=await tx.get("SELECT * FROM feedback_notifications WHERE id=? AND claim_id=? AND state='processing'",[job.id,job.claim_id]);if(!current)return null;const revision=await tx.get('SELECT * FROM feedback_revisions WHERE id=?',[job.revision_id]),feedback=await tx.get('SELECT * FROM feedback WHERE id=?',[job.feedback_id]);return revision&&feedback?{revision,feedback}:null;});
   if(!data)return;
   if(gated()){await db.run("UPDATE feedback_notifications SET state='pending',attempts=attempts-1,claim_id=NULL,lease_until=0,updated_at=? WHERE id=? AND claim_id=? AND state='processing'",[nowISO(),job.id,job.claim_id]);return;}
+  let accepted=false;
   try{
    // sendEmail owns a real finite transport timeout (HTTP abort / SMTP close).
    // A Promise.race here would permit a timed-out SMTP send to continue in parallel.
-   const result=await mailer.sendEmail({to:job.recipient,...buildFeedbackEmail({notification:job,...data,siteUrl:feedbackConfig(env).origin})});
+   const result=await mailer.sendEmail({to:job.recipient,idempotencyKey:'feedback-'+job.id,...buildFeedbackEmail({notification:job,...data,siteUrl:feedbackConfig(env).origin})});
    if(result?.skipped){await db.run("UPDATE feedback_notifications SET state='blocked_config',attempts=attempts-1,error_code='CONFIG_MISSING',lease_until=0,claim_id=NULL,updated_at=? WHERE id=? AND claim_id=? AND state='processing'",[nowISO(),job.id,job.claim_id]);return;}
    if(!result?.success)throw Object.assign(Error('Provider did not accept notification'),{code:'PROVIDER_REJECTED'});
    const reference=String(result.id||result.messageId||'').replace(/[\r\n\u0000-\u001f]/g,'').slice(0,300)||null;
+   accepted=true;
    await db.run("UPDATE feedback_notifications SET state='accepted_by_provider',provider_reference=?,error_code=NULL,lease_until=0,claim_id=NULL,updated_at=? WHERE id=? AND claim_id=? AND state='processing'",[reference,nowISO(),job.id,job.claim_id]);
-  }catch(err){const permanent=err?.permanent===true||(Number(err?.status)>=400&&Number(err?.status)<500&&![408,429].includes(Number(err.status)))||Number(err?.responseCode)>=500;const failed=permanent||job.attempts>=6,backoff=[60000,300000,1800000,7200000,21600000][Math.min(job.attempts-1,4)];const code=permanent?'PERMANENT_FAILURE':job.attempts>=6?'RETRIES_EXHAUSTED':'TRANSPORT_FAILURE';await db.run("UPDATE feedback_notifications SET state=?,next_attempt_at=?,error_code=?,lease_until=0,claim_id=NULL,updated_at=? WHERE id=? AND claim_id=? AND state='processing'",[failed?'failed':'retry_wait',clock()+backoff,code,nowISO(),job.id,job.claim_id]);}
+  }catch(err){if(accepted){console.error('[feedback] Could not record provider acceptance; will reconcile after lease expiry.');return;}const permanent=err?.permanent===true||(Number(err?.status)>=400&&Number(err?.status)<500&&![401,403,408,429].includes(Number(err.status)))||Number(err?.responseCode)>=500;const failed=permanent||job.attempts>=6,backoff=[60000,300000,1800000,7200000,21600000][Math.min(job.attempts-1,4)];const code=permanent?'PERMANENT_FAILURE':job.attempts>=6?'RETRIES_EXHAUSTED':'TRANSPORT_FAILURE';await db.run("UPDATE feedback_notifications SET state=?,next_attempt_at=?,error_code=?,lease_until=0,claim_id=NULL,updated_at=? WHERE id=? AND claim_id=? AND state='processing'",[failed?'failed':'retry_wait',clock()+backoff,code,nowISO(),job.id,job.claim_id]);}
  }
  function runOnce(){if(running)return running;if(gated())return Promise.resolve();running=(async()=>{for(let i=0;i<batchSize&&!gated();i++){const job=await claim();if(!job)break;if(!job.skipped)await deliver(job);}})().finally(()=>{running=null;});return running;}
  function wake(){if(gated())return;void runOnce().catch(()=>console.error('[feedback] Notification dispatch failed.'));}

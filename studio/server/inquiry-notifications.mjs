@@ -33,7 +33,9 @@ export function inquiryNotificationRecipients({inquiry,settings={},env={}}){
 function permanentDeliveryError(error){
   const status=Number(error?.status);
   const responseCode=Number(error?.responseCode);
-  return error?.permanent===true || (status>=400&&status<500&&![408,409,425,429].includes(status)) || responseCode>=500;
+  // 401/403 usually mean a rotated or wrong API key: retry with backoff so the
+  // queue recovers once the key is fixed instead of failing every message.
+  return error?.permanent===true || (status>=400&&status<500&&![401,403,408,409,425,429].includes(status)) || responseCode>=500;
 }
 
 export function createInquiryDispatcher({db,env=process.env,mailer,intervalMs=30_000,batchSize=10,leaseMs=120_000,clock=Date.now}){
@@ -119,11 +121,12 @@ export function createInquiryDispatcher({db,env=process.env,mailer,intervalMs=30
     });
     if(!data)return;
     if(stopped||paused(env)){await releaseForPause(job);return;}
+    let accepted=false;
     try{
       const common={inquiry:data.inquiry,reference:data.inquiry.id.slice(0,8),settings:data.settings,siteUrl:originOf(env)};
       const mail=job.kind==='client'?buildClientEmail(common):buildStudioEmail(common);
       const replyTo=job.kind==='client'?resolveStudioRecipient(data.settings,env):(validEmail(data.inquiry.email)?data.inquiry.email.trim():undefined);
-      const result=await mailer.sendEmail({to:job.recipient,...mail,replyTo});
+      const result=await mailer.sendEmail({to:job.recipient,...mail,replyTo,idempotencyKey:'inquiry-'+job.id});
       if(result?.skipped){
         await db.run(
           "UPDATE inquiry_notifications SET state='blocked_config',attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END,error_code='CONFIG_MISSING',lease_until=0,claim_id=NULL,updated_at=? WHERE id=? AND claim_id=? AND state='processing'",
@@ -133,11 +136,16 @@ export function createInquiryDispatcher({db,env=process.env,mailer,intervalMs=30
       }
       if(!result?.success)throw Object.assign(Error('Provider did not accept inquiry notification'),{code:'PROVIDER_REJECTED'});
       const reference=String(result.id||result.messageId||'').replace(/[\r\n\u0000-\u001f\u007f]/g,'').slice(0,300)||null;
+      accepted=true;
       await db.run(
         "UPDATE inquiry_notifications SET state='accepted_by_provider',provider_reference=?,error_code=NULL,lease_until=0,claim_id=NULL,updated_at=? WHERE id=? AND claim_id=? AND state='processing'",
         [reference,timestamp(),job.id,job.claim_id]
       );
     }catch(error){
+      // The provider already took the message; only recording it failed. Do not
+      // schedule a retry: the lease expires and a reclaim reuses the same
+      // idempotency key, so Resend will not send it twice.
+      if(accepted){console.error('[inquiry] Could not record provider acceptance; will reconcile after lease expiry.');return;}
       const permanent=permanentDeliveryError(error);
       const failed=permanent||job.attempts>=INQUIRY_NOTIFICATION_MAX_ATTEMPTS;
       const code=permanent?'PERMANENT_FAILURE':job.attempts>=INQUIRY_NOTIFICATION_MAX_ATTEMPTS?'RETRIES_EXHAUSTED':'TRANSPORT_FAILURE';
