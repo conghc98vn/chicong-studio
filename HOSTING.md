@@ -30,6 +30,24 @@ R2 runtime không cần service-role Supabase Storage. Bucket phải giữ priva
 
 Web và worker dùng cùng database/storage identity. Không đổi provider/bucket/endpoint bằng env đơn thuần: startup từ chối binding sai. Supabase Storage còn là adapter tương thích và kho nguồn rollback theo report, không phải nơi ghi ảnh mới hiện hành.
 
+### IP khách sau Cloudflare (Caddy)
+
+Rate limit (đăng nhập admin, form tư vấn, mở khóa gallery) dùng `req.ip` với `TRUST_PROXY=1`, tức giá trị `X-Forwarded-For` do Caddy đặt. Trước 10/12/2026 Caddy gửi `{remote_host}`, là IP edge Cloudflare. Hệ quả: mọi khách đi qua cùng edge dùng chung giới hạn, và một người có thể khóa đăng nhập admin của người khác. Cấu hình hiện hành trên VPS (đã kiểm `caddy validate`, reload ngày 10/12/2026; bản trước lưu tại `/etc/caddy/Caddyfile.before-client-ip-20261210122730`):
+
+```
+{
+	servers {
+		trusted_proxies static <dải IP Cloudflare từ https://www.cloudflare.com/ips-v4 và ips-v6>
+		client_ip_headers CF-Connecting-IP
+		trusted_proxies_strict
+	}
+}
+```
+
+Hai khối `reverse_proxy` đặt `header_up X-Real-IP {client_ip}` và `header_up X-Forwarded-For {client_ip}`. Caddy chỉ nhận `CF-Connecting-IP` khi request đến từ dải Cloudflare. Request vào thẳng origin giữ IP thật nên không giả được header. Đã kiểm: request qua Cloudflare và request vào thẳng có `CF-Connecting-IP` giả đều tới Node với IP thật của người gọi.
+
+Khi Cloudflare công bố dải IP mới, cập nhật danh sách `trusted_proxies`, chạy `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` rồi `systemctl reload caddy`. Cổng 80/443 vẫn mở cho mọi IP (origin vào thẳng được). Giới hạn cổng chỉ cho Cloudflare là bước siết thêm, chưa áp dụng.
+
 ### Hồ sơ đối tác `freelancer.chicongphoto.vn`
 
 Hồ sơ freelancer chạy trong cùng Node service và dùng chung database/media. Tạo bản ghi DNS cho `freelancer.chicongphoto.vn` trỏ về cùng Cloudflare/Caddy/VPS như `chicongphoto.vn`, đặt `FREELANCER_HOST` đúng hostname và cấu hình `FREELANCER_PRICE_CODE` trong secret environment. Không đặt mã giá trong HTML, JavaScript, Git hoặc tài liệu chia sẻ. Website freelancer tự trả `noindex, nofollow`, không được thêm vào menu/footer hoặc sitemap của web chính.
