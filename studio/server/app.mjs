@@ -40,6 +40,7 @@ import {openDatabase,webPoolSize,id,hashPassword,verifyPassword} from './db.mjs'
 import {createStorage} from './storage.mjs';
 import {requestSecurity} from './request-security.mjs';
 import {registerHealth} from './health.mjs';
+import {createStaticAssets} from './static-assets.mjs';
 import {logRequestError} from './error-log.mjs';
 const digest=t=>createHash('sha256').update(t).digest('hex');
 const mediaSources=p=>{const version=p.filename&&p.filename!==p.id?digest(p.filename).slice(0,16):'';return {src:'/media/'+p.id+(version?'?v='+version:''),thumb:'/media/'+p.id+'?size=thumb'+(version?'&v='+version:'')};};
@@ -539,7 +540,11 @@ export async function createApp(options={}){
   res.attachment('chicong-backup.json').json(output);
  }));
  app.use('/api',(req,res)=>res.status(404).json({error:'Không tìm thấy chức năng này.'}));
- app.use('/app',express.static(path.resolve('studio/web'),{maxAge:0,index:false}));
+ const staticAssets=await createStaticAssets(path.resolve('studio/web'));
+ staticAssets.register(app);
+ // Unversioned paths stay revalidated (other shells, lazily injected stylesheets).
+ // Fonts keep their file names across releases, so let browsers keep them a month.
+ app.use('/app',express.static(path.resolve('studio/web'),{maxAge:0,index:false,setHeaders:(res,file)=>{if(file.endsWith('.woff2'))res.set('Cache-Control','public, max-age=2592000');}}));
  registerFeedbackShell(app);
  // The former services draft remains a compatibility redirect; the active site
  // uses the contact flow instead.
@@ -561,12 +566,12 @@ export async function createApp(options={}){
    pages.map(p=>`  <url>\n    <loc>${url+p.loc}</loc>\n    <lastmod>${p.lastmod||today}</lastmod>\n    <changefreq>${p.changefreq}</changefreq>\n    <priority>${p.priority}</priority>\n  </url>`).join('\n')+'\n</urlset>';
   res.type('application/xml; charset=utf-8').send(xml);
  }));
- const shell=await readFile(path.resolve('studio/web/index.html'),'utf8');
+ const shell=staticAssets.rewriteShell(await readFile(path.resolve('studio/web/index.html'),'utf8'));
  const cfToken=env.ANALYTICS_ENABLED==='false'?'':env.CF_BEACON_TOKEN||env.CLOUDFLARE_ANALYTICS_TOKEN||(production?'fd0f089e6f094baca1d372c934fa801d':'');
  const cfBeacon=cfToken?`<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${escape(cfToken)}"}'></script>`:'';
  const page=asyncRoute(async(req,res)=>{
   const s=await settings();
-  const cards=['/','/portfolio'].includes(req.path)?await portfolioCards(s):undefined;
+  let cards=['/','/portfolio'].includes(req.path)?await portfolioCards(s):undefined,albumData;
   const hero=req.path==='/'?homeHeroSlides(cards,s.storySelection,s.heroSelection)[0]:undefined;
   const escape=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const titles={'/':s.brand+' · '+s.tagline,'/portfolio':'Bộ ảnh · '+s.brand,'/about':'Giới thiệu · '+s.brand,'/contact':'Liên hệ & tư vấn · '+s.brand,'/admin':'Quản trị · '+s.brand};
@@ -584,7 +589,10 @@ export async function createApp(options={}){
     canonicalPath='/album/'+a.slug;
     if(req.path!==canonicalPath)return res.redirect(301,canonicalPath);
     description=a.description||s.intro;title=a.title+' · '+s.brand;
-    imagePhoto=a.cover_id||(await db.get('SELECT id FROM photos WHERE album_id=? ORDER BY position,id LIMIT 1',[a.id]))?.id;
+    // Embed what the album page would otherwise fetch after its scripts load
+    // (/api/albums/:key and the related cards), in parallel with each other.
+    [albumData,cards]=await Promise.all([albumDTO(a),portfolioCards(s)]);
+    imagePhoto=a.cover_id||albumData.photos[0]?.id;
    }else privatePage=true;
   }else if(cards){const first=cards.find(a=>a.photos.length);imagePhoto=hero?.wide.id||first?.photos.find(p=>p.id===first.cover_id)?.id||first?.photos[0]?.id;}
   else if(!privatePage)imagePhoto=(await db.get("SELECT photos.id FROM photos JOIN albums ON photos.album_id=albums.id WHERE albums.status='published' ORDER BY CASE WHEN photos.id=albums.cover_id THEN 0 ELSE 1 END, albums.created DESC,photos.position LIMIT 1"))?.id;
@@ -611,7 +619,7 @@ export async function createApp(options={}){
   // Match the loading container independently of its user-facing wording.
   const bodyShell=initialBody?shell.replace(/<main id="main" class="loading">[\s\S]*?<\/main>/,()=>initialBody):shell;
   // Only public data goes into HTML; escape script delimiters without enabling inline JS.
-  const pageData=!privatePage&&res.statusCode!==404?`<script type="application/json" id="page-data">${JSON.stringify({path:req.path,site:await publicSettings(s,cards?.map(a=>a.id)),...(cards?{albums:cards}:{})}).replace(/</g,'\\u003c')}</script>`:'';
+  const pageData=!privatePage&&res.statusCode!==404?`<script type="application/json" id="page-data">${JSON.stringify({path:req.path,site:await publicSettings(s,cards?.map(a=>a.id)),...(cards?{albums:cards}:{}),...(albumData?{album:albumData}:{})}).replace(/</g,'\\u003c')}</script>`:'';
   const preload=hero?[['(max-width:750px)',hero.tall,heroMobileSizes(hero.tall)],['(min-width:750.01px)',hero.wide,heroDesktopSizes]].map(([media,photo,sizes])=>`<link rel="preload" as="image" fetchpriority="high" media="${media}" href="${escape(photo.thumb)}" imagesrcset="${escape(imageSources(photo))}" imagesizes="${sizes}">`).join(''):'';
   const values={__TITLE__:escape(title),__DESCRIPTION__:escape(description),__CANONICAL__:escape(url+canonicalPath),__ROBOTS__:!indexing||privatePage||res.statusCode===404?'noindex,nofollow':'index,follow',__OG_META__:og+preload,__STRUCTURED_DATA__:structuredData+pageData,__ANALYTICS__:analytics};
   res.send(bodyShell.replace(/__TITLE__|__DESCRIPTION__|__CANONICAL__|__ROBOTS__|__OG_META__|__STRUCTURED_DATA__|__ANALYTICS__/g,key=>values[key]));

@@ -1,11 +1,7 @@
-import {createFeedbackAdmin} from './feedback-admin.mjs';
 import {loadAdminDrive} from './admin-drive-loader.mjs';
 let driveAlbumFields,mountDriveAlbumEntry,checkedDriveAlbumData,driveEntryError,mountDriveAlbumStatuses,mountDrivePanel;
 import {pageWindow,photoPager,albumPageSize,adminPageSize,largeGalleryThreshold,largeAdminThreshold} from './photo-pagination.mjs';
-import {adminVisiblePhotos,matchesAdminPhoto,selectedFileNames} from './admin-proofing.mjs';
-import {uploadRequest,uploadProgressText} from './upload-request.mjs';
 import {api} from './api-request.mjs';
-import {uploadReport,uploadSelection,photoSizeNote} from './upload-report.mjs';
 import {sectionPhotos,sectionOptions,sectionTabs,sectionManager,sectionBulkToolbar,weddingSections} from './album-sections.mjs';
 import {initBackToTop} from './back-to-top.mjs';
 import {albumRows,albumPhotoSizes,initAlbumLayout,initClientLayout} from './album-layout.mjs';
@@ -21,8 +17,6 @@ import {initHeroSlideshow} from './hero-slideshow.mjs';
 import {curateHome,curatePortfolio,nextStories,defaultStorySelection,homeHeroSlides} from './home-curation.mjs';
 import {initPortfolioMotion} from './portfolio-motion.mjs';
 import {icon} from './icons.mjs';
-import {maxUploadBytes,uploadSizeLabel} from './upload-policy.mjs';
-import {UploadQueue} from './upload-queue.mjs';
 const $=s=>document.querySelector(s);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const statuses={...albumStatusLabels,...inquiryStatusLabels};
@@ -34,7 +28,18 @@ let sectionFilter='all',adminSectionFilter='all',sectionAlbumId=null,sectionBusy
 let adminPhotoQuery='',adminPickedOnly=false,adminArrange=false,adminToolsOpen={upload:false,sections:false,drive:false},adminLight=false,adminLightIds=[];
 let adminNavigation=0;
 let adminFeedbackId=null;
-const feedbackAdmin=createFeedbackAdmin({shell:adminShell,heading:adminHeading,toast,navigate:(id,options={})=>navigateAdmin('feedback',null,{...options,feedbackId:id}),onUnauthorized:openAdmin});
+// Admin-only modules (feedback, proofing, uploads) load on the first admin
+// render instead of with every public page. refreshAdmin awaits them; upload and
+// proofing handlers only run on admin forms rendered after that.
+let createFeedbackAdmin,adminVisiblePhotos,matchesAdminPhoto,selectedFileNames,uploadRequest,uploadProgressText,uploadReport,uploadSelection,photoSizeNote,maxUploadBytes,uploadSizeLabel,UploadQueue,feedbackAdmin,adminModules=null;
+function loadAdminModules(){
+ adminModules??=Promise.all([import('./feedback-admin.mjs'),import('./admin-proofing.mjs'),import('./upload-request.mjs'),import('./upload-report.mjs'),import('./upload-policy.mjs'),import('./upload-queue.mjs')]).then(([feedback,proofing,request,report,policy,queue])=>{
+  ({createFeedbackAdmin}=feedback);({adminVisiblePhotos,matchesAdminPhoto,selectedFileNames}=proofing);({uploadRequest,uploadProgressText}=request);
+  ({uploadReport,uploadSelection,photoSizeNote}=report);({maxUploadBytes,uploadSizeLabel}=policy);({UploadQueue}=queue);
+  feedbackAdmin=createFeedbackAdmin({shell:adminShell,heading:adminHeading,toast,navigate:(id,options={})=>navigateAdmin('feedback',null,{...options,feedbackId:id}),onUnauthorized:openAdmin});
+ }).catch(error=>{adminModules=null;throw error;});
+ return adminModules;
+}
 let newDriveAlbumId=null;
 let pendingBulkDelete=null;
 let adminSyncPromise=null,adminSyncedAt=null,adminSyncError='',adminExportBusy=false;
@@ -678,7 +683,7 @@ function settingsPage(){
  mountDrivePanel($('[data-drive-settings]'));
 }
 function editDialog(title,html){$('#editor').innerHTML=`<div class="dialog-heading"><h2 id="editor-title">${title}</h2><button class="close" data-action="close-editor" aria-label="Đóng">×</button></div>${html}`;$('#editor').setAttribute('aria-labelledby','editor-title');syncAlbumPasswordField($('#editor [data-form=album]'));$('#editor').showModal();mountDriveAlbumEntry($('#editor [data-form=album]'));}
-async function refreshAdmin(){
+async function refreshAdmin(){await loadAdminModules();
  const key=adminAlbumId,view=adminView,navigation=adminNavigation;
  const current=()=>navigation===adminNavigation&&key===adminAlbumId&&view===adminView;
  try{
@@ -734,7 +739,7 @@ async function deleteAdminPhotos(ids,work,message){
   if(confirmed&&current()){scrollTo({top,behavior:'instant'});$('[data-admin-photo-search]')?.focus({preventScroll:true});}
  }
 }
-async function route(){++adminNavigation;document.body.classList.toggle('public-view',location.pathname.replace(/\/$/,'')!=='/admin');const pathname=location.pathname.replace(/\/$/,'')||'/';const needsCards=['/','/portfolio'].includes(pathname),initial=takePageData(pathname);const isGallery=pathname.startsWith('/gallery/'),isAlbum=pathname.startsWith('/album/');const [settings,cards,detail]=await Promise.all([initial?.site||api('/api/site'),needsCards?(Array.isArray(initial?.albums)?initial.albums:api('/api/portfolio?view=cards')):isAlbum?api('/api/portfolio?view=cards').catch(()=>[]):null,isGallery?api('/api/gallery/'+pathname.split('/')[2]):isAlbum?api('/api/albums/'+pathname.split('/')[2]):null]);site=currentCopy(settings);if(cards)albums=cards;if(pathname==='/admin'){clientGallery=false;adminView='dashboard';adminAlbumId=null;adminFeedbackId=null;const hash=location.hash.slice(1);if(hash.startsWith('album/')&&/^[a-f0-9]{32}$/.test(hash.slice(6))){adminAlbumId=hash.slice(6);adminView='portfolio';}else if(hash.startsWith('feedback/')){adminView='feedback';adminFeedbackId=hash.slice(9);}else if(views.some(v=>v[0]===hash))adminView=hash;return openAdmin();}if(isGallery){album=detail;return album.locked?lockedGallery():albumPage(true);}if(isAlbum){album=detail;return albumPage();}if(pathname==='/contact'){availability={blocked:[],loading:true,today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())};const [year,month]=availability.today.split('-').map(Number);calendarMonth=new Date(year,month-1,1);contact();void loadBookingAvailability();return;}if(pathname==='/about')return about();if(needsCards)return pathname==='/'?home():portfolio();publicPage(`<section class="page-width page-title">${label('404')}<h1>Không tìm thấy trang.</h1>${button('Về trang chủ','/')}</section>`);}
+async function route(){++adminNavigation;document.body.classList.toggle('public-view',location.pathname.replace(/\/$/,'')!=='/admin');const pathname=location.pathname.replace(/\/$/,'')||'/';const needsCards=['/','/portfolio'].includes(pathname),initial=takePageData(pathname);const isGallery=pathname.startsWith('/gallery/'),isAlbum=pathname.startsWith('/album/');const embeddedCards=Array.isArray(initial?.albums)?initial.albums:null,embeddedAlbum=isAlbum&&initial?.album&&typeof initial.album.id==='string'&&Array.isArray(initial.album.photos)?initial.album:null;const [settings,cards,detail]=await Promise.all([initial?.site||api('/api/site'),needsCards?(embeddedCards||api('/api/portfolio?view=cards')):isAlbum?(embeddedCards||api('/api/portfolio?view=cards').catch(()=>[])):null,isGallery?api('/api/gallery/'+pathname.split('/')[2]):isAlbum?(embeddedAlbum||api('/api/albums/'+pathname.split('/')[2])):null]);site=currentCopy(settings);if(cards)albums=cards;if(pathname==='/admin'){clientGallery=false;adminView='dashboard';adminAlbumId=null;adminFeedbackId=null;const hash=location.hash.slice(1);if(hash.startsWith('album/')&&/^[a-f0-9]{32}$/.test(hash.slice(6))){adminAlbumId=hash.slice(6);adminView='portfolio';}else if(hash.startsWith('feedback/')){adminView='feedback';adminFeedbackId=hash.slice(9);}else if(views.some(v=>v[0]===hash))adminView=hash;return openAdmin();}if(isGallery){album=detail;return album.locked?lockedGallery():albumPage(true);}if(isAlbum){album=detail;return albumPage();}if(pathname==='/contact'){availability={blocked:[],loading:true,today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())};const [year,month]=availability.today.split('-').map(Number);calendarMonth=new Date(year,month-1,1);contact();void loadBookingAvailability();return;}if(pathname==='/about')return about();if(needsCards)return pathname==='/'?home():portfolio();publicPage(`<section class="page-width page-title">${label('404')}<h1>Không tìm thấy trang.</h1>${button('Về trang chủ','/')}</section>`);}
 function closeMobileMenu(restoreFocus=false){const trigger=$('[data-action=menu]');if(trigger?.getAttribute('aria-expanded')!=='true')return;trigger.setAttribute('aria-expanded','false');$('#nav-links')?.classList.remove('open');if(restoreFocus)trigger.focus();}
 window.addEventListener('popstate',()=>{
  if(location.pathname.replace(/\/$/,'')!=='/admin')return;
