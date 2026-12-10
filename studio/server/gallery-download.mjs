@@ -53,7 +53,7 @@ async function makeZip(entries,destination,signal){
  }finally{signal.removeEventListener('abort',stop);for(const reader of readers)reader.destroy();}
 }
 
-export function registerGalleryDownloads(app,{db,storage,allowed}){
+export function registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug=allowed}){
  const active=new Set();
  const reserve=(albumId,res)=>{
   active.add(albumId);let released=false;
@@ -140,7 +140,7 @@ export function registerGalleryDownloads(app,{db,storage,allowed}){
    const authorize=async()=>{
     const album=privateGallery?await db.get("SELECT * FROM albums WHERE id=? AND status='private'",[req.params.id]):await findAlbum(db,req.params.key);
     if(!album)throw fail(404,'Không tìm thấy bộ ảnh.');
-    if(!await allowed(req,album))throw fail(privateGallery?401:404,privateGallery?'Vui lòng nhập lại mật khẩu để tải ảnh.':'Không tìm thấy bộ ảnh.');
+    if(!await (privateGallery?allowed:allowedBySlug)(req,album))throw fail(privateGallery?401:404,privateGallery?'Vui lòng nhập lại mật khẩu để tải ảnh.':'Không tìm thấy bộ ảnh.');
     const photo=await db.get('SELECT * FROM photos WHERE id=? AND album_id=?',[req.params.photoId,album.id]);
     if(!photo)throw fail(404,'Không tìm thấy ảnh.');
     return {album,photo};
