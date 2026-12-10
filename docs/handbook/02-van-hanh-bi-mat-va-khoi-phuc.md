@@ -46,6 +46,8 @@ Mật khẩu/key nên nằm trong kho bí mật được mã hóa do bạn kiể
 | MEDIA_CLEANUP_ENABLED | Config | false để tắt worker khởi động của app trong môi trường restore/staging | app.mjs; không phải công tắc vô hiệu mọi lệnh CLI cleanup |
 | FEEDBACK_LINK_SECRET | **Secret** | Ký link feedback, base64url ít nhất 32 byte, ổn định qua restart và đồng nhất mọi instance; không có trong snapshot | Vault/env riêng từng môi trường; rotate sau restore |
 | FEEDBACK_API_PAUSED, FEEDBACK_NOTIFICATIONS_PAUSED, INQUIRY_NOTIFICATIONS_PAUSED | Config | Pause API/admin/export feedback hoặc inquiry dispatcher; phải restart áp dụng, không thay bằng media lease | Env mọi web instance và runbook feedback/inquiry |
+| HEALTH_TOKEN | **Secret** | Bật `/api/health?deep=1` cho uptime monitor (DB, đọc 1 object media, outbox email, heartbeat worker Drive); không đặt thì deep trả 404 | Vault/env VPS + cấu hình monitor; rotate nếu URL monitor bị lộ |
+| BACKUP_HEARTBEAT_URL | Secret dạng URL | Ping dead-man cho cron SQL trên VPS (đọc từ `.env`) và, với một check riêng, cho workflow media backup (GitHub secret) | healthchecks.io hoặc dịch vụ tương đương |
 | SETUP_TOKEN | **Secret khởi tạo** | Thiết lập tài khoản admin đầu tiên theo điều kiện app | Vault/env VPS; không phải mật khẩu đăng nhập sau setup |
 | RESEND_API_KEY | **Secret** | Chọn provider Resend | Resend API keys/vault |
 | EMAIL_FROM | Config | Địa chỉ/tên gửi, cần phù hợp domain xác minh | Resend domains + env |
@@ -136,7 +138,7 @@ Snapshot là dữ liệu ứng dụng theo schema version của công cụ, khô
 
 Kế hoạch R2 ghi nhận staging Render đã chạy Node 24 với PostgreSQL và bucket R2 riêng, noindex/analytics tắt. Bộ smoke HTTP, redeploy/cleanup, rehearsal backup/restore và client-abort/retry đều dùng dữ liệu tổng hợp. Các report JSON của lượt đó không còn trong workspace hiện tại; kế hoạch là nguồn biên bản còn lại. Staging là bằng chứng tích hợp hữu ích, nhưng không thay thế snapshot của production hoặc thử migration kho ảnh thật.
 
-- Workflow hiện chỉ chạy thủ công, không có schedule; chưa có ngưỡng tuổi backup bắt buộc và cảnh báo độc lập nếu job không chạy.
+- Từ source ngày 10/12/2026 workflow có schedule hằng ngày 21:00 UTC (04:00 giờ Việt Nam), kiểm tuổi snapshot `--max-age-hours 30` và ping `BACKUP_HEARTBEAT_URL` khi thành công hoặc thất bại. Schedule chỉ chạy sau khi file được push lên `main`; cảnh báo chỉ hoạt động khi đã tạo check và secret trong environment **website-backup**. GitHub tạm dừng schedule của repo không hoạt động 60 ngày, vì vậy ping dead-man là lớp cảnh báo chính.
 - Report Drive xác nhận refresh tại thời điểm diễn tập, không chứng minh refresh token sống vô hạn. Hồ sơ setup ghi app External Testing; cần xác nhận publishing status/token lifetime trước vận hành dài hạn. [Google OAuth](https://developers.google.com/identity/protocols/oauth2#expiration).
 - Chưa có client-side encryption cho bộ backup. Snapshot gốc có dữ liệu khách, hash admin và phiên; folder owner-only/TLS/0600 không tương đương mã hóa bằng khóa riêng của studio.
 - Retention code giữ 30 ngày lịch theo UTC+7 và bảo toàn bản tốt mới nhất; không thể giữ đủ lịch sử nếu job không chạy hoặc không đủ dung lượng. Việc dọn lỗi phải được theo dõi riêng.
@@ -163,7 +165,7 @@ Snapshot `2026-10-21T02-19-52-867Z-83c5216a-aee7-4e92-b7e4-ed0ce9e716e8` gồm 3
 
 Runtime dùng token Object Read & Write giới hạn bucket `chicong-production`, lưu ngoài Git; token staging không được dùng thay. Giữ nguyên kho Supabase nguồn và bản env rollback. Không công khai manifest/private backup vì chứa dữ liệu khách và hash xác thực. Bucket private: r2.dev tắt, không custom media domain/CORS; quy tắc hủy multipart dở sau 7 ngày không phải TTL xóa ảnh.
 
-Cron SQL 03:00 vẫn không chứa bytes ảnh. Lịch backup media, kiểm tuổi snapshot và cảnh báo job không chạy còn phải hoàn thiện. Khôi phục ứng dụng offline đã đạt không có nghĩa một lệnh CLI dựng lại được PostgreSQL/Supabase, R2, DNS và quyền cloud.
+Cron SQL 03:00 vẫn không chứa bytes ảnh và chỉ nằm trên VPS; bản DB ngoài VPS là snapshot trong backup Drive hằng ngày. Lịch, kiểm tuổi snapshot và ping dead-man đã có trong source 10/12; chỉ coi là nghiệm thu khi đã thấy một lượt chạy theo lịch và một cảnh báo thử. Khôi phục ứng dụng offline đã đạt không có nghĩa một lệnh CLI dựng lại được PostgreSQL/Supabase, R2, DNS và quyền cloud.
 
 ### 3.6. Feedback: snapshot v3 và phục hồi từ SQL dump
 
