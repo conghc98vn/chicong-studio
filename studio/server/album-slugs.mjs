@@ -26,6 +26,16 @@ export async function migrateAlbumSlugs(db){
  }
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS album_slug ON albums(slug);');
 }
+// One round trip with the same precedence as before: id, current slug, then a
+// historical slug. Album pages called this with a slug, so the old three
+// sequential queries cost two or three database round trips.
 export async function findAlbum(db,key){
- return await db.get('SELECT * FROM albums WHERE id=?',[key])||await db.get('SELECT * FROM albums WHERE slug=?',[key])||await db.get('SELECT albums.* FROM albums JOIN album_slugs ON albums.id=album_slugs.album_id WHERE album_slugs.slug=?',[key]);
+ const row=await db.get(`SELECT * FROM (
+   SELECT albums.*,0 AS lookup_rank FROM albums WHERE albums.id=?
+   UNION ALL SELECT albums.*,1 AS lookup_rank FROM albums WHERE albums.slug=?
+   UNION ALL SELECT albums.*,2 AS lookup_rank FROM albums JOIN album_slugs ON albums.id=album_slugs.album_id WHERE album_slugs.slug=?
+  ) found ORDER BY lookup_rank LIMIT 1`,[key,key,key]);
+ if(!row)return undefined;
+ const {lookup_rank,...album}=row;
+ return album;
 }

@@ -36,7 +36,7 @@ import sharp from 'sharp';
 import path from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {openDatabase,id,hashPassword,verifyPassword} from './db.mjs';
+import {openDatabase,webPoolSize,id,hashPassword,verifyPassword} from './db.mjs';
 import {createStorage} from './storage.mjs';
 import {requestSecurity} from './request-security.mjs';
 import {registerHealth} from './health.mjs';
@@ -61,7 +61,7 @@ export async function createApp(options={}){
  if(production&&!env.DATABASE_URL)throw Error('Production requires persistent DATABASE_URL. See HOSTING.md.');
  const rawStorage=options.storage||createStorage(path.join(dataDir,'uploads'),{...env,NODE_ENV:production?'production':env.NODE_ENV});
  await rawStorage.init?.();
- const db=options.db||await openDatabase(dataDir,{url:env.DATABASE_URL});let mediaControl;
+ const db=options.db||await openDatabase(dataDir,{url:env.DATABASE_URL,poolMax:webPoolSize(env)});let mediaControl;
  try{mediaControl=await createMediaControl(db,rawStorage.identity||'injected-test-storage');}catch(error){if(!options.db)await db.close();rawStorage.close?.();throw error;}
  const storage=trackedStorage(db,rawStorage,mediaControl);
  const asyncRoute=fn=>(req,res,next)=>Promise.resolve().then(()=>mediaMutation(req)?mediaControl.run('admin-media',()=>fn(req,res)):fn(req,res)).catch(next);
@@ -111,7 +111,21 @@ export async function createApp(options={}){
  const refundRate=(req,key)=>db.run('UPDATE rate_limits SET count=CASE WHEN count>0 THEN count-1 ELSE 0 END WHERE key=?',[digest(key+':'+req.ip)]);
  // Unknown login emails still pay for one scrypt, so timing does not reveal the admin email.
  const decoyPasswordHash=hashPassword(randomBytes(16).toString('hex'));
- const settings=async()=>currentCopy(Object.fromEntries((await db.all('SELECT * FROM settings')).filter(r=>!r.key.startsWith('feedback_')).map(r=>[r.key,r.value])));
+ const loadSettings=async()=>currentCopy(Object.fromEntries((await db.all('SELECT * FROM settings')).filter(r=>!r.key.startsWith('feedback_')).map(r=>[r.key,r.value])));
+ // Settings rarely change but were read on every page, /api/site and portrait
+ // request: one database round trip each (~90 ms to the production region).
+ // Cache briefly in production; this process clears it on every settings write,
+ // and the TTL bounds staleness from other processes (e.g. restore tools).
+ const settingsCacheMs=options.settingsCacheMs??(production?30000:0);
+ let settingsCache=null,settingsGeneration=0;
+ const settings=async({fresh=false}={})=>{
+  if(!fresh&&settingsCache&&Date.now()<settingsCache.expires)return {...settingsCache.value};
+  const generation=settingsGeneration,value=await loadSettings();
+  // A write that finished while we were reading must not be hidden by this result.
+  if(settingsCacheMs>0&&generation===settingsGeneration)settingsCache={value,expires:Date.now()+settingsCacheMs};
+  return {...value};
+ };
+ const invalidateSettings=()=>{settingsGeneration++;settingsCache=null;};
  // Visitors get settings without the partner (freelancer) content, which the
  // freelancer host renders server-side behind its own price code, and with
  // curated home selections limited to albums that are still published.
@@ -376,7 +390,7 @@ export async function createApp(options={}){
     const old=await tx.get("SELECT value FROM settings WHERE key='portrait'"+(tx.cloud?' FOR UPDATE':''));
     await tx.run("INSERT INTO settings(key,value) VALUES('portrait',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[key]);
     if(/^[a-f0-9]{32}$/.test(old?.value||''))await tx.run('INSERT INTO photo_cleanup(photo_id,filename,has_download) VALUES(?,?,0) ON CONFLICT(photo_id) DO NOTHING',[old.value,old.value]);
-   });saved=true;
+   });saved=true;invalidateSettings();
   }finally{
    if(!saved){
     const unused=await db.transaction(async tx=>{const current=await tx.get("SELECT value FROM settings WHERE key='portrait'"+(tx.cloud?' FOR UPDATE':''));return current?.value!==key;}).catch(async()=>{await storage.markUncertainPrefix(key);return false;});
@@ -464,7 +478,7 @@ export async function createApp(options={}){
  app.post('/api/admin/dates',asyncRoute(async(req,res)=>{const date=clean(req.body.date,10);if(!validDate(date))throw fail(422,'Ngày không hợp lệ. Vui lòng chọn lại ngày.');await db.run('INSERT INTO blocked_dates(date,note) VALUES(?,?) ON CONFLICT(date) DO UPDATE SET note=excluded.note',[date,clean(req.body.note,200)]);res.json({success:true});}));
  app.delete('/api/admin/dates/:date',asyncRoute(async(req,res)=>{await db.run('DELETE FROM blocked_dates WHERE date=?',[req.params.date]);res.json({success:true});}));
  app.patch('/api/admin/settings',asyncRoute(async(req,res)=>{
-  const current=await settings(),updates=[];
+  const current=await settings({fresh:true}),updates=[];
   for(const key of Object.keys(current)){
    if(req.body[key]===undefined)continue;
    if(key==='portrait') {if(req.body[key]!=='')throw fail(422,'Vui lòng dùng chức năng tải ảnh chân dung để thay ảnh.');updates.push([key,'']);continue;}
@@ -510,6 +524,7 @@ export async function createApp(options={}){
    await tx.run('INSERT INTO settings(key,value) VALUES '+updates.map(()=>'(?,?)').join(',')+' ON CONFLICT(key) DO UPDATE SET value=excluded.value',updates.flat());
    if(/^[a-f0-9]{32}$/.test(previous?.value||''))await tx.run('INSERT INTO photo_cleanup(photo_id,filename,has_download) VALUES(?,?,0) ON CONFLICT(photo_id) DO NOTHING',[previous.value,previous.value]);
   });
+  invalidateSettings();
   deletedPhotos.schedule();
   res.json({success:true});
  }));
