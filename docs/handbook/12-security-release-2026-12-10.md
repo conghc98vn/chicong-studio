@@ -5,7 +5,7 @@
 Release gom PR #3 và PR #4 (rebase vào `main`). Đây là release đầy đủ có sửa server, không phải thay file tĩnh như ngày 09/12. Không đổi schema (không thêm bảng/cột), không đổi dependency (`package-lock.json` giữ nguyên).
 
 **PR #3 — vận hành:**
-- Workflow backup media chạy hằng ngày 21:00 UTC (04:00 giờ Việt Nam), kiểm tuổi snapshot `--max-age-hours 30`.
+- Workflow backup media có kiểm tuổi snapshot `--max-age-hours 30`. Lịch hằng ngày từng được thêm nhưng đã gỡ cùng ngày (xem mục 7).
 - Ping dead-man `BACKUP_HEARTBEAT_URL` cho workflow và `scripts/backup-db.sh`.
 - `/api/health?deep=1` (cần `HEALTH_TOKEN`).
 - Log lỗi 5xx có route/mã/`X-Request-Id`, đã che URL kết nối và token.
@@ -128,5 +128,5 @@ Không đổi schema hay dependency. Đo trước release: mỗi query tới Sup
 - **Workflow backup media chưa từng hoạt động.** Chạy tay chế độ `status` ([run 48492548811](https://github.com/conghc98vn/chicong-studio/actions/runs/48492548811)) thất bại với `Missing BACKUP_DRIVE_CLIENT_ID`.
   - Environment `website-backup` tồn tại nhưng **không có secret hay variable nào**, và repo cũng không có.
   - Đây là lượt chạy đầu tiên của workflow. Các "backup ngoài VPS" trước đây là baseline chạy tay từ VPS hoặc máy local, không qua GitHub Actions.
-  - Lịch 21:00 UTC sẽ thất bại cho tới khi có quyết định về nơi giữ credential cho runner backup: GitHub environment, hoặc chạy trên VPS bằng cron/systemd timer.
+  - Chủ dự án quyết định **tạm chưa cần backup tự động**. Lịch 21:00 UTC đã được gỡ khỏi workflow, chỉ còn chạy tay. Khi bật lại, cần chọn nơi giữ credential cho runner backup: GitHub environment, hoặc chạy trên VPS bằng systemd timer.
 - **Chưa cấu hình:** `BACKUP_HEARTBEAT_URL` và uptime monitor, vì cần tài khoản healthchecks.io và UptimeRobot của chủ dự án.

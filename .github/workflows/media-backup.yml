@@ -1,10 +1,10 @@
 name: Website media backup
-# Daily DB + referenced-media snapshot to the backup Drive at 04:00 Vietnam time
-# (21:00 UTC), after the 03:00 VPS SQL dump. Manual dispatch is the catch-up path
-# after a missed or failed run. Retention keeps 30 days (retentionPlan).
+# Manual only. The owner decided on 2026-12-10 not to run automated backups for
+# now, and the website-backup environment has no credentials yet, so a schedule
+# would only fail nightly. To enable later: add the environment secrets/vars,
+# run mode=status once, then add `schedule: - cron: '0 21 * * *'` (04:00 ICT,
+# after the 03:00 VPS SQL dump). Retention keeps 30 days (retentionPlan).
 on:
-  schedule:
-    - cron: '0 21 * * *'
   workflow_dispatch:
     inputs:
       mode:
