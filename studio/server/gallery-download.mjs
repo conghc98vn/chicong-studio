@@ -1,4 +1,4 @@
-import {mkdtemp,writeFile,rm,stat} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,stat,readdir} from 'node:fs/promises';
 import {createReadStream,createWriteStream} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -19,7 +19,12 @@ function readDeadline(req, res) {
  if (req.aborted || res.destroyed) controller.abort();
  const timer = setTimeout(() => controller.abort(), downloadDeadlineMs);
  timer.unref();
- return {signal: controller.signal, close() {
+ return {signal: controller.signal,
+  // The deadline bounds storage reads and archive work (old filename snapshots
+  // must not outlive photo retirement). Sending the finished temp file to a slow
+  // connection is not bounded by it; a client disconnect still aborts.
+  prepared() { clearTimeout(timer); },
+  close() {
   clearTimeout(timer);
   res.removeListener('close', disconnected);
  }};
@@ -53,9 +58,27 @@ async function makeZip(entries,destination,signal){
  }finally{signal.removeEventListener('abort',stop);for(const reader of readers)reader.destroy();}
 }
 
+// A crash or kill skips the per-request cleanup. Remove leftover preparation
+// directories from earlier processes; recent ones may belong to a live request.
+export async function sweepStaleDownloadDirectories({root=tmpdir(),olderThanMs=60*60*1000,now=Date.now()}={}){
+ let removed=0;
+ try{
+  for(const entry of await readdir(root,{withFileTypes:true})){
+   if(!entry.isDirectory()||!entry.name.startsWith('chicong-download-'))continue;
+   const target=path.join(root,entry.name);
+   try{if(now-(await stat(target)).mtimeMs>olderThanMs){await rm(target,{recursive:true,force:true});removed++;}}catch{}
+  }
+ }catch{}
+ return removed;
+}
+
 export function registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug=allowed}){
- const active=new Set();
- const reserve=(albumId,res)=>{
+ // Separate pools: anonymous portfolio downloads must not exhaust the capacity
+ // that private-gallery clients need. A slot covers preparation only and is
+ // released before the prepared bytes are streamed.
+ const pools={private:new Set(),public:new Set()};
+ sweepStaleDownloadDirectories();
+ const reserve=(active,albumId,res)=>{
   active.add(albumId);let released=false;
   // A file stream may close after the completed response. Release promptly,
   // and never let the old request release a newer request's slot in finally.
@@ -79,6 +102,10 @@ export function registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug=a
    const album=await authorize();
    signal.throwIfAborted();
    if(!Array.isArray(ids)||!ids.length||ids.length>downloadPolicy.maxPhotos||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||! /^[a-f0-9]{32}$/.test(id)))throw fail(422,'Hãy chọn từ 1 đến 50 ảnh cho mỗi tệp tải xuống.');
+   // Optional position of this request among the client's download parts, so
+   // part ZIPs get distinct names and continuous photo numbering.
+   const part=req.body.part===undefined?0:req.body.part,first=req.body.first===undefined?1:req.body.first;
+   if(!Number.isInteger(part)||part<0||part>1000||!Number.isInteger(first)||first<1||first>100000)throw fail(422,'Thông tin gói tải không hợp lệ.');
    const selected=async()=>{
     const photos=await db.all(`SELECT p.* FROM photos p JOIN selections s ON s.photo_id=p.id AND s.album_id=p.album_id LEFT JOIN album_sections section ON section.id=p.section_id WHERE p.album_id=? AND p.id IN (${ids.map(()=>'?').join(',')}) ORDER BY CASE WHEN section.id IS NULL THEN 1 ELSE 0 END,section.position,section.id,p.position,p.id`,[album.id,...ids]);
     if(photos.length!==ids.length)throw fail(409,'Danh sách ảnh đã chọn đã thay đổi. Hãy cập nhật danh sách rồi tải lại.');
@@ -89,8 +116,8 @@ export function registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug=a
    // The client can disconnect while authentication/selection queries are pending.
    // In that case the close event has already fired: do not reserve a worker slot.
    if(req.aborted||res.destroyed)return;
-   if(active.has(album.id)||active.size>=downloadPolicy.maxConcurrent){res.set('Retry-After','5');throw fail(429,'Đang chuẩn bị lượt tải khác. Vui lòng thử lại sau ít giây.');}
-   const releaseSlot=reserve(album.id,res);
+   if(pools.private.has(album.id)||pools.private.size>=downloadPolicy.maxConcurrent){res.set('Retry-After','5');throw fail(429,'Đang chuẩn bị lượt tải khác. Vui lòng thử lại sau ít giây.');}
+   const releaseSlot=reserve(pools.private,album.id,res);
 
    let directory;
    try{
@@ -105,7 +132,7 @@ export function registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug=a
      if(total>downloadPolicy.maxBytes-65536)throw fail(413,'Tệp tải xuống quá lớn. Hãy chọn ít ảnh hơn rồi tải lại.');
      const file=path.join(directory,index+'.jpg');
      await writeFile(file,data,{mode:0o600,signal});
-     entries.push({path:file,bytes:data.length,name:String(index+1).padStart(3,'0')+'-'+safeName(photo.original||photo.caption)+'.jpg'});
+     entries.push({path:file,bytes:data.length,name:String(first+index).padStart(3,'0')+'-'+safeName(photo.original||photo.caption)+'.jpg'});
     }
     const single=entries.length===1,file=single?entries[0].path:path.join(directory,'photos.zip');
     if(!single)await makeZip(entries,file,signal);
@@ -114,8 +141,9 @@ export function registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug=a
     await authorize();await selected();signal.throwIfAborted();
     const size=(await stat(file)).size;
     if(size>downloadPolicy.maxBytes)throw fail(413,'Tệp tải xuống quá lớn. Hãy chọn ít ảnh hơn rồi tải lại.');
-    res.attachment(single?entries[0].name:safeName(album.title)+'-'+entries.length+'-anh.zip');
+    res.attachment(single?entries[0].name:safeName(album.title)+(part?'-goi-'+part:'')+'-'+entries.length+'-anh.zip');
     res.set({'Content-Type':single?'image/jpeg':'application/zip','Content-Length':String(size),'X-Photo-Count':String(entries.length)});
+    deadline.prepared();releaseSlot();
     await pipeline(createReadStream(file),res,{signal});
    }catch(error){
     if(res.destroyed)return;
@@ -155,8 +183,10 @@ export function registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug=a
     if(photo.download_bytes!=null)res.set('Content-Length',String(photo.download_bytes));
     return res.end();
    }
-   if(active.has(album.id)||active.size>=downloadPolicy.maxConcurrent){res.set('Retry-After','5');throw fail(429,'Đang chuẩn bị lượt tải khác. Vui lòng thử lại sau ít giây.');}
-   const releaseSlot=reserve(album.id,res);
+   // Pool by album visibility: published portfolio photos never compete with clients.
+   const pool=album.status==='published'?pools.public:pools.private;
+   if(pool.has(album.id)||pool.size>=downloadPolicy.maxConcurrent){res.set('Retry-After','5');throw fail(429,'Đang chuẩn bị lượt tải khác. Vui lòng thử lại sau ít giây.');}
+   const releaseSlot=reserve(pool,album.id,res);
 
    try{
     signal.throwIfAborted();
@@ -167,6 +197,7 @@ export function registerGalleryDownloads(app,{db,storage,allowed,allowedBySlug=a
     await authorize();signal.throwIfAborted();
     res.attachment(filename);
     res.set({'Content-Type':'image/jpeg','Content-Length':String(data.length)});
+    deadline.prepared();releaseSlot();
     // Keep the slot until the response finishes, rather than only until res.send().
     await pipeline(Readable.from([data]),res,{signal});
    }catch(error){

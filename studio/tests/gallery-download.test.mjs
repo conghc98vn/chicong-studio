@@ -460,3 +460,50 @@ test('Failed media reads return uncached sanitized JSON and remain retriable',as
   const retry=await f.request('/media/'+photo.id);assert.equal(retry.status,200);assert.deepEqual(await bytes(retry),photo.full);
  }finally{await f.close();}
 });
+
+test('A download slot covers preparation only, so a slow transfer does not block the same gallery', {timeout:30000},async()=>{
+ const f=await fixture(),controller=new AbortController();try{
+  const big=await f.seed(),small=await f.seed();
+  // Large enough to stay blocked on socket backpressure while unread.
+  const payload=Buffer.alloc(24*1024*1024,7);
+  f.files.set(big.id+'-download.jpg',payload);
+  await f.db.run('UPDATE photos SET download_bytes=? WHERE id=?',[payload.length,big.id]);
+  const slow=await f.request('/api/gallery/'+f.album+'/photos/'+big.id+'/download',undefined,{cookie:f.galleryCookie,signal:controller.signal});
+  assert.equal(slow.status,200);
+  // The first response is still streaming (body unread). Another device of the same client can download.
+  const other=await f.request('/api/gallery/'+f.album+'/photos/'+small.id+'/download',undefined,{cookie:f.galleryCookie});
+  assert.equal(other.status,200);assert.deepEqual(await bytes(other),small.jpeg);
+  const archive=await f.download([small.id,big.id].filter(Boolean).slice(0,1));
+  assert.equal(archive.status,200);await archive.arrayBuffer();
+  controller.abort();await slow.body?.cancel().catch(()=>{});
+ }finally{controller.abort();await f.close();}
+});
+
+test('Download parts get distinct names and continuous numbering',async()=>{
+ const f=await fixture();try{
+  const first=await f.seed({original:'a.jpg',position:0}),second=await f.seed({original:'b.jpg',position:1});
+  const response=await f.request('/api/gallery/'+f.album+'/download',{photos:[first.id,second.id],part:2,first:51},{cookie:f.galleryCookie});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-disposition')||'',/goi-2-2-anh\.zip/);
+  assert.deepEqual(zipEntries(await bytes(response)).map(entry=>entry.name),['051-a.jpg','052-b.jpg']);
+  const legacy=await f.download([first.id,second.id]);
+  assert.doesNotMatch(legacy.headers.get('content-disposition')||'',/goi-/);
+  assert.deepEqual(zipEntries(await bytes(legacy)).map(entry=>entry.name),['001-a.jpg','002-b.jpg']);
+  for(const bad of [{part:-1},{part:1.5},{first:0},{first:'2'}]){
+   const r=await f.request('/api/gallery/'+f.album+'/download',{photos:[first.id,second.id],...bad},{cookie:f.galleryCookie});
+   assert.equal(r.status,422,JSON.stringify(bad));
+  }
+ }finally{await f.close();}
+});
+
+test('Leftover preparation directories from a crashed process are swept, recent ones kept',async()=>{
+ const {sweepStaleDownloadDirectories}=await import('../server/gallery-download.mjs');
+ const {mkdir,readdir,utimes}=await import('node:fs/promises');
+ const root=await mkdtemp(path.join(tmpdir(),'sweep-root-'));
+ try{
+  await mkdir(path.join(root,'chicong-download-old'));await mkdir(path.join(root,'chicong-download-new'));await mkdir(path.join(root,'unrelated'));
+  const past=new Date(Date.now()-2*60*60*1000);await utimes(path.join(root,'chicong-download-old'),past,past);
+  assert.equal(await sweepStaleDownloadDirectories({root}),1);
+  assert.deepEqual((await readdir(root)).sort(),['chicong-download-new','unrelated']);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
